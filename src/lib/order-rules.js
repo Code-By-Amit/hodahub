@@ -1,4 +1,4 @@
-const transitions = { pending: ['confirmed', 'cancelled'], confirmed: ['packed', 'cancelled'], packed: ['shipped'], shipped: ['delivered'], delivered: [], cancelled: [] };
+const transitions = { pending: ['confirmed', 'cancelled'], confirmed: ['packed', 'shipped', 'cancelled'], packed: ['shipped'], shipped: ['delivered'], delivered: [], cancelled: [] };
 export function canTransitionOrder(from, to) { return from === to || Boolean(transitions[from]?.includes(to)); }
 export function courierOrderStatus(courierStatus, currentStatus) {
   if (!['packed', 'shipped'].includes(currentStatus)) return null;

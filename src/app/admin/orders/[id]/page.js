@@ -91,7 +91,7 @@ export default function AdminOrderDetailPage() {
     setSavingManualAwb(true);
     try {
       await ordersApi.manualAwb(id, { awbNumber: manualAwbNumber.trim() });
-      toast.success('Tracking number saved! Order marked as shipped.');
+      toast.success('Tracking number saved. Order status is unchanged.');
       setShowManualAwbModal(false);
       setManualAwbNumber('');
       fetchOrder();
@@ -347,7 +347,7 @@ export default function AdminOrderDetailPage() {
                     Save Status
                   </button>
                 </div>
-                <p className="mt-1 text-[10px] text-warm-500">Follow the next status in sequence. Enter the Delhivery AWB to mark a confirmed order as shipped.</p>
+                <p className="mt-1 text-[10px] text-warm-500">Add the Delhivery AWB first, then mark the order shipped after dispatch.</p>
               </div>
 
               <div>
@@ -456,7 +456,7 @@ export default function AdminOrderDetailPage() {
       >
         <form onSubmit={handleSaveManualAwb} className="space-y-3 text-[11px]">
           <p className="text-warm-600">
-            Enter the AWB created in Delhivery. Saving it marks the confirmed order as shipped.
+            Enter the AWB created in Delhivery. Saving it will not change the order status.
           </p>
           <div>
             <label className="block text-[10px] font-bold text-warm-700 uppercase mb-1">
@@ -484,7 +484,7 @@ export default function AdminOrderDetailPage() {
               disabled={savingManualAwb}
               className="px-3.5 py-1.5 bg-warm-900 text-white text-[11px] font-bold rounded hover:bg-warm-800 disabled:opacity-50"
             >
-              {savingManualAwb ? 'Saving...' : 'Save & Mark Shipped'}
+              {savingManualAwb ? 'Saving...' : 'Save AWB'}
             </button>
           </div>
         </form>

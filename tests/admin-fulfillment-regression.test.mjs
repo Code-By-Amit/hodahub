@@ -54,17 +54,24 @@ const awbBundle = await build({ entryPoints: ['src/app/api/admin/orders/[id]/man
 const awbModule = { exports: {} };
 new Function('require', 'module', 'exports', awbBundle.outputFiles[0].text)(createRequire(import.meta.url), awbModule, awbModule.exports);
 const awbRequest = (awbNumber) => new Request('http://localhost/', {method:'POST',body:JSON.stringify({awbNumber})});
-test('manual Delhivery AWB ships a confirmed paid order within one transaction', async () => {
+test('manual Delhivery AWB preserves the confirmed order status', async () => {
   globalThis.__awbOrder = {id:'order-1',status:'confirmed',paymentMethod:'razorpay',paymentStatus:'paid',awbNumber:null};
   const response = await awbModule.exports.POST(awbRequest('12345678'), {params:Promise.resolve({id:'order-1'})});
   assert.equal(response.status, 200);
-  assert.equal(globalThis.__awbPatch.status, 'shipped');
+  assert.equal(globalThis.__awbPatch.status, undefined);
   assert.equal(globalThis.__awbPatch.awbNumber, '12345678');
-  assert.equal(globalThis.__awbHistory.status, 'shipped');
+  assert.equal(globalThis.__awbHistory.status, 'confirmed');
 });
 test('manual AWB does not ship an unpaid online order', async () => {
   globalThis.__awbOrder = {id:'order-1',status:'confirmed',paymentMethod:'razorpay',paymentStatus:'pending',awbNumber:null};
   assert.equal((await awbModule.exports.POST(awbRequest('12345678'), {params:Promise.resolve({id:'order-1'})})).status, 409);
+});
+test('saving an AWB does not change a packed order status', async () => {
+  globalThis.__awbOrder = {id:'order-1',status:'packed',paymentMethod:'cod',paymentStatus:'pending',awbNumber:null};
+  const response = await awbModule.exports.POST(awbRequest('12345678'), {params:Promise.resolve({id:'order-1'})});
+  assert.equal(response.status, 200);
+  assert.equal(globalThis.__awbPatch.status, undefined);
+  assert.equal(globalThis.__awbHistory.status, 'packed');
 });
 
 const statusMocks = {
@@ -83,6 +90,15 @@ test('a confirmed order can move to packed without package dimensions', async ()
   const response = await statusModule.exports.POST(request, {params:Promise.resolve({id:'order-1'})});
   assert.equal(response.status, 200);
   assert.equal(globalThis.__awbPatch.status, 'packed');
+});
+test('shipping a confirmed order requires an AWB and an explicit status update', async () => {
+  const request = () => new Request('http://localhost/', {method:'POST',body:JSON.stringify({action:'update_status',status:'shipped'})});
+  const params = {params:Promise.resolve({id:'order-1'})};
+  globalThis.__awbOrder = {id:'order-1',status:'confirmed',paymentMethod:'cod',paymentStatus:'pending',userId:null,guestEmail:null,awbNumber:null};
+  assert.equal((await statusModule.exports.POST(request(), params)).status, 409);
+  globalThis.__awbOrder.awbNumber = '12345678';
+  assert.equal((await statusModule.exports.POST(request(), params)).status, 200);
+  assert.equal(globalThis.__awbPatch.status, 'shipped');
 });
 
 const trackingMocks = {

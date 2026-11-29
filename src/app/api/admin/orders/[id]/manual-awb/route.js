@@ -33,8 +33,6 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: 'Cannot add tracking number to a cancelled order' }, { status: 400 });
     }
 
-    const newStatus = ['pending', 'confirmed', 'packed'].includes(order.status) ? 'shipped' : order.status;
-
     const [updatedOrder] = await tx
       .update(orders)
       .set({
@@ -42,14 +40,13 @@ export async function POST(request, { params }) {
         courierProvider,
         courierStatus: order.courierStatus || null,
         courierStatusUpdatedAt: new Date(),
-        status: newStatus,
       })
       .where(eq(orders.id, id))
       .returning();
 
     await tx.insert(orderStatusHistory).values({
       orderId: id,
-      status: newStatus,
+      status: order.status,
       note: `Tracking number manually entered (AWB: ${awbNumber})`,
     });
 
