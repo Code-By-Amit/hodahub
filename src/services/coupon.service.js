@@ -1,5 +1,5 @@
 import { db } from '@/lib/db';
-import { coupons } from '@/lib/db/schema';
+import { coupons, orders } from '@/lib/db/schema';
 import { desc, sql, eq } from 'drizzle-orm';
 
 export const couponService = {
@@ -28,13 +28,15 @@ export const couponService = {
   /**
    * Admin: Create coupon
    */
-  async createCoupon({ code, type, value, minOrderAmount, expiresAt, isActive }) {
+  async createCoupon({ code, type, value, minOrderAmount, expiresAt, isActive, usageLimit, perCustomerLimit }) {
     const [coupon] = await db
       .insert(coupons)
       .values({
         code: code.toUpperCase(),
         type,
         value: value.toString(),
+        usageLimit: usageLimit ?? null,
+        perCustomerLimit: perCustomerLimit ?? null,
         minOrderAmount: minOrderAmount ? minOrderAmount.toString() : '0',
         expiresAt: expiresAt ? new Date(expiresAt) : null,
         isActive: isActive !== false,
@@ -49,8 +51,17 @@ export const couponService = {
    */
   async updateCoupon(id, patch) {
     const updateData = {};
+    for (const key of ['usageLimit', 'perCustomerLimit']) {
+      if (patch[key] != null && (!Number.isInteger(patch[key]) || patch[key] < 1)) {
+        const error = new Error('Usage limits must be positive whole numbers');
+        error.status = 400;
+        throw error;
+      }
+    }
     if (patch.code) updateData.code = patch.code.toUpperCase();
     if (patch.type) updateData.type = patch.type;
+    if (patch.usageLimit !== undefined) updateData.usageLimit = patch.usageLimit;
+    if (patch.perCustomerLimit !== undefined) updateData.perCustomerLimit = patch.perCustomerLimit;
     if (patch.value !== undefined) updateData.value = patch.value.toString();
     if (patch.minOrderAmount !== undefined) {
       updateData.minOrderAmount = patch.minOrderAmount ? patch.minOrderAmount.toString() : '0';
@@ -62,19 +73,24 @@ export const couponService = {
       updateData.isActive = Boolean(patch.isActive);
     }
 
-    const [coupon] = await db
-      .update(coupons)
-      .set(updateData)
-      .where(eq(coupons.id, id))
-      .returning();
-
-    if (!coupon) {
-      const error = new Error('Coupon not found');
-      error.status = 404;
-      throw error;
-    }
-
-    return coupon;
+    return db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(coupons).where(eq(coupons.id, id)).for('update');
+      if (!existing) {
+        const error = new Error('Coupon not found');
+        error.status = 404;
+        throw error;
+      }
+      if (updateData.code && updateData.code !== existing.code) {
+        const [used] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.couponCode, existing.code)).limit(1);
+        if (used) {
+          const error = new Error('A coupon code cannot be changed after it has been used. Create a new coupon instead.');
+          error.status = 409;
+          throw error;
+        }
+      }
+      const [coupon] = await tx.update(coupons).set(updateData).where(eq(coupons.id, id)).returning();
+      return coupon;
+    });
   },
 
   /**

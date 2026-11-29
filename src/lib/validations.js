@@ -55,6 +55,7 @@ export const updateProfileSchema = z.object({
 });
 
 export const addressSchema = z.object({
+  fullName: z.string().trim().min(1, 'Full name is required').max(255),
   label: z.string().max(100).optional().nullable(),
   line1: z.string().min(1, 'Address line 1 is required'),
   line2: z.string().optional().nullable(),
@@ -167,6 +168,8 @@ export const couponSchema = z.object({
   code: z.string().min(1, 'Coupon code is required').max(50),
   type: z.enum(['flat', 'percent']),
   value: z.coerce.number().positive('Value must be greater than 0'),
+  usageLimit: z.number().int().positive().nullable().optional(),
+  perCustomerLimit: z.number().int().positive().nullable().optional(),
   minOrderAmount: z.coerce.number().min(0, 'Minimum order amount cannot be negative').default(0),
   expiresAt: z.string().optional().nullable(),
   isActive: z.boolean().default(true),
@@ -234,6 +237,7 @@ export const createOrderSchema = z.object({
   guestPhone: phoneValidation,
   shippingAddress: z
     .object({
+      name: z.string().trim().min(1).max(255).optional(),
       line1: z.string().min(1, 'Address line 1 is required'),
       line2: z.string().optional().nullable(),
       city: z.string().min(1, 'City is required'),

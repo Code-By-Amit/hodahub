@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { db } from '@/lib/db';
 import { products, coupons, orders, orderItems, orderStatusHistory, storeSettings, productAddons, orderItemAddons, addons, addresses } from '@/lib/db/schema';
-import { eq, and, inArray, sql, gte } from 'drizzle-orm';
+import { eq, and, or, inArray, sql, gte } from 'drizzle-orm';
 import { getAuthUser } from '@/lib/auth';
 import { createOrderSchema } from '@/lib/validations';
 import { formatZodErrorResponse } from '@/lib/zod-utils';
@@ -55,6 +55,7 @@ export async function POST(request) {
     } = result.data;
 
     let shippingAddress = submittedAddress;
+    if (shippingAddress && !shippingAddress.name && guestName?.trim()) shippingAddress.name = guestName.trim();
     if (!user && (!isGuest || !guestName?.trim() || !guestEmail || !guestPhone || !shippingAddress)) {
       return NextResponse.json({ error: 'Complete guest contact and delivery details are required.' }, { status: 400 });
     }
@@ -62,7 +63,7 @@ export async function POST(request) {
       if (!user) return NextResponse.json({ error: 'Please sign in to use a saved address.' }, { status: 401 });
       const [saved] = await db.select().from(addresses).where(and(eq(addresses.id, addressId), eq(addresses.userId, user.id))).limit(1);
       if (!saved) return NextResponse.json({ error: 'Delivery address not found.' }, { status: 400 });
-      shippingAddress = { line1: saved.line1, line2: saved.line2, city: saved.city, state: saved.state, pincode: saved.pincode, phone: saved.phone || user.phone, name: user.name };
+      shippingAddress = { line1: saved.line1, line2: saved.line2, city: saved.city, state: saved.state, pincode: saved.pincode, phone: saved.phone || user.phone, name: saved.fullName || user.name };
     }
     if (!shippingAddress?.phone || !shippingAddress?.line1 || !shippingAddress?.city || !shippingAddress?.state || !shippingAddress?.pincode) return NextResponse.json({ error: 'A complete delivery address and phone number are required.' }, { status: 400 });
 
@@ -213,6 +214,7 @@ export async function POST(request) {
     // Server-side coupon verification
     let discount = 0;
     let validCouponCode = null;
+    let selectedCoupon = null;
     if (couponCode) {
       const [coupon] = await db
         .select()
@@ -227,6 +229,7 @@ export async function POST(request) {
               ? (subtotal * Number(coupon.value)) / 100
               : Math.min(Number(coupon.value), subtotal);
           validCouponCode = coupon.code;
+          selectedCoupon = coupon;
         }
       }
     }
@@ -254,6 +257,29 @@ export async function POST(request) {
           return existing;
         }
       }
+      if (selectedCoupon) {
+        // Serialize redemptions on the coupon row so simultaneous checkouts cannot exceed limits.
+        const [locked] = await tx.select().from(coupons).where(eq(coupons.id, selectedCoupon.id)).for('update');
+        if (!locked || !locked.isActive || locked.code !== validCouponCode || locked.type !== selectedCoupon.type || locked.value !== selectedCoupon.value || String(locked.minOrderAmount) !== String(selectedCoupon.minOrderAmount) || (locked.expiresAt && new Date(locked.expiresAt) <= new Date())) {
+          throw new Error('COUPON_NO_LONGER_AVAILABLE');
+        }
+        const activeRedemption = and(eq(orders.couponCode, validCouponCode), sql`${orders.status} <> 'cancelled'`);
+        if (locked.usageLimit) {
+          const [total] = await tx.select({ count: sql`count(*)::int` }).from(orders).where(activeRedemption);
+          if (total.count >= locked.usageLimit) throw new Error('COUPON_NO_LONGER_AVAILABLE');
+        }
+        if (locked.perCustomerLimit) {
+          const identities = [];
+          if (user?.id) identities.push(eq(orders.userId, user.id));
+          const email = (guestEmail || user?.email || '').trim().toLowerCase();
+          if (email) identities.push(sql`lower(${orders.guestEmail}) = ${email}`);
+          const phone = String(guestPhone || shippingAddress.phone || '').replace(/\D/g, '').slice(-10);
+          if (phone.length === 10) identities.push(sql`right(regexp_replace(coalesce(${orders.guestPhone}, ''), '[^0-9]', '', 'g'), 10) = ${phone}`);
+          if (!identities.length) throw new Error('COUPON_NO_LONGER_AVAILABLE');
+          const [customerTotal] = await tx.select({ count: sql`count(*)::int` }).from(orders).where(and(activeRedemption, or(...identities)));
+          if (customerTotal.count >= locked.perCustomerLimit) throw new Error('COUPON_NO_LONGER_AVAILABLE');
+        }
+      }
       for (const item of [...validatedItems].sort((a, b) => a.productId.localeCompare(b.productId))) {
         const updated = await tx.update(products).set({ stock: sql`${products.stock} - ${item.quantity}`, unitsSold: sql`${products.unitsSold} + ${item.quantity}`, isOutOfStock: sql`CASE WHEN ${products.stock} - ${item.quantity} <= 0 THEN true ELSE ${products.isOutOfStock} END` }).where(and(eq(products.id, item.productId), eq(products.isActive, true), eq(products.isOutOfStock, false), gte(products.stock, item.quantity))).returning();
         if (!updated.length) throw new Error('Insufficient stock for ' + item.name + '. Please update your cart.');
@@ -273,6 +299,7 @@ export async function POST(request) {
     return NextResponse.json({ orderId: order.id, accessCode: order.accessCode, razorpayOrderId: order.razorpayOrderId, amount: Math.round(Number(order.totalAmount) * 100), totalAmount: Number(order.totalAmount), subtotal, discount, shippingCharge, isCod: paymentMethod === 'cod', requiresAdvance: false });
 
   } catch (error) {
+    if (error.message === 'COUPON_NO_LONGER_AVAILABLE') return NextResponse.json({ error: 'This coupon has reached its usage limit or is no longer available.', invalidCoupon: true }, { status: 409 });
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ error: 'Please login to checkout' }, { status: 401 });
     }

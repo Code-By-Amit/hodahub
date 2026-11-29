@@ -46,6 +46,7 @@ export default function Footer() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <nav aria-label="Footer policies and support" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px]">
             <Link href="/contact" className="hover:text-white">Support</Link>
+            <Link href="/track-order" className="hover:text-white">Track order</Link>
             <Link href="/shipping" className="hover:text-white">Shipping</Link>
             <Link href="/returns" className="hover:text-white">Returns</Link>
             <Link href="/privacy" className="hover:text-white">Privacy</Link>

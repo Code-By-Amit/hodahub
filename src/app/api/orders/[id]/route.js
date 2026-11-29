@@ -82,8 +82,8 @@ export async function GET(request, { params }) {
       .orderBy(asc(orderStatusHistory.changedAt));
 
     // Get address (with fallback to order.shippingAddress)
-    let address = null;
-    if (order.addressId) {
+    let address = order.shippingAddress || null;
+    if (!address && order.addressId) {
       const [addr] = await db.select().from(addresses).where(eq(addresses.id, order.addressId)).limit(1);
       address = addr;
     }

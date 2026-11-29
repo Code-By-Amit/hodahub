@@ -58,6 +58,7 @@ export default function CheckoutPage() {
   const [selectedAddress, setSelectedAddress] = useState(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [addrForm, setAddrForm] = useState({
+    fullName: '',
     label: '',
     line1: '',
     line2: '',
@@ -228,7 +229,7 @@ export default function CheckoutPage() {
 
   async function handleAddAddress(e) {
     e.preventDefault();
-    if (!addrForm.line1 || !addrForm.city || !addrForm.state || !addrForm.pincode) {
+    if (!addrForm.fullName?.trim() || !addrForm.line1 || !addrForm.city || !addrForm.state || !addrForm.pincode) {
       toast.error('Please fill all required fields');
       return;
     }
@@ -237,7 +238,7 @@ export default function CheckoutPage() {
       const data = await addressesApi.create(addrForm);
       if (data?.address) {
         toast.success('Address added!');
-        setAddrForm({ label: '', line1: '', line2: '', city: '', state: '', pincode: '', phone: '' });
+        setAddrForm({ fullName: '', label: '', line1: '', line2: '', city: '', state: '', pincode: '', phone: '' });
         setShowAddForm(false);
         fetchAddresses();
         setSelectedAddress(data.address.id);
@@ -343,6 +344,7 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
             guestEmail: guestForm.email,
             guestPhone: guestForm.phone,
             shippingAddress: {
+              name: guestForm.name,
               line1: guestForm.line1,
               line2: guestForm.line2,
               city: guestForm.city,
@@ -671,6 +673,12 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
                     {showAddForm && (
                       <form onSubmit={handleAddAddress} className="grid grid-cols-2 gap-2 mb-4 p-3 bg-warm-50/70 border border-warm-200 rounded-md">
                         <input
+                  value={addrForm.fullName}
+                  onChange={(e) => setAddrForm({ ...addrForm, fullName: e.target.value })}
+                  placeholder="Full Name *" aria-label="Full name" required maxLength={255}
+                  className="col-span-2 w-full px-2.5 py-1.5 border border-warm-200 rounded-md text-[11px] bg-white outline-none focus:border-warm-900"
+                />
+                <input
                           value={addrForm.label}
                           onChange={(e) => setAddrForm({ ...addrForm, label: e.target.value })}
                           placeholder="Label (Home, Office)"
@@ -777,6 +785,7 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
                               className="mt-1 accent-warm-900 w-3.5 h-3.5"
                             />
                             <div>
+                              {addr.fullName && <p className="font-bold text-warm-900">{addr.fullName}</p>}
                               {addr.label && (
                                 <span className="text-[10px] font-bold text-warm-900 uppercase tracking-wider block mb-0.5">
                                   {addr.label}

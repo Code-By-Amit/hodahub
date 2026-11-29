@@ -61,6 +61,7 @@ export default function ProfilePage() {
 
   const [showAddAddr, setShowAddAddr] = useState(false);
   const [addrForm, setAddrForm] = useState({
+    fullName: '',
     label: '',
     line1: '',
     line2: '',
@@ -288,7 +289,7 @@ export default function ProfilePage() {
       const data = await addressesApi.create(addrForm);
       if (data) {
         toast.success('Address added!');
-        setAddrForm({ label: '', line1: '', line2: '', city: '', state: '', pincode: '', phone: '' });
+        setAddrForm({ fullName: '', label: '', line1: '', line2: '', city: '', state: '', pincode: '', phone: '' });
         setShowAddAddr(false);
         fetchProfile();
       }
@@ -550,6 +551,13 @@ export default function ProfilePage() {
 
           {showAddAddr && (
             <form onSubmit={handleAddAddress} className="grid grid-cols-2 gap-2.5 p-3.5 bg-white border border-warm-200 rounded-md shadow-xs">
+              <div className="col-span-2"><input
+                  value={addrForm.fullName}
+                  onChange={(e) => setAddrForm({ ...addrForm, fullName: e.target.value })}
+                  placeholder="Full Name *" aria-label="Full name" required maxLength={255}
+                  className="col-span-2 w-full px-2.5 py-1.5 border border-warm-200 rounded-md text-[11px] bg-white outline-none focus:border-warm-900"
+                />
+                </div>
               <div className="col-span-2">
                 <input
                   value={addrForm.label}
@@ -694,6 +702,7 @@ export default function ProfilePage() {
                       {addr.label}
                     </span>
                   )}
+                  {addr.fullName && <p className="font-semibold text-warm-900">{addr.fullName}</p>}
                   <p className="font-semibold text-warm-900">{addr.line1}</p>
                   {addr.line2 && <p className="text-warm-600">{addr.line2}</p>}
                   <p className="text-warm-600">{addr.city}, {addr.state} — {addr.pincode}</p>

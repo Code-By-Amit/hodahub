@@ -31,10 +31,11 @@ export async function POST(request) {
       );
     }
 
-    const { label, line1, line2, city, state, pincode, phone } = parseResult.data;
+    const { fullName, label, line1, line2, city, state, pincode, phone } = parseResult.data;
 
     const [address] = await db.insert(addresses).values({
       userId: user.id,
+      fullName,
       label: label || null,
       line1,
       line2: line2 || null,

@@ -58,8 +58,8 @@ export async function GET(request, { params }) {
     const history = await db.select().from(orderStatusHistory)
       .where(eq(orderStatusHistory.orderId, id)).orderBy(asc(orderStatusHistory.changedAt));
 
-    let address = null;
-    if (order.addressId) {
+    let address = order.shippingAddress || null;
+    if (!address && order.addressId) {
       const [a] = await db.select().from(addresses).where(eq(addresses.id, order.addressId)).limit(1);
       address = a;
     }

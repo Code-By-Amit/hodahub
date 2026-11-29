@@ -37,9 +37,9 @@ const { chromium } = require('playwright');
       const region = page.getByRole('region', { name: desktop ? 'Brand collections desktop' : 'Brand collections mobile', exact: true });
       const slides = region.getByRole('group').first();
       const links = slides.getByRole('link');
-      assert.equal(await links.count(), desktop ? 5 : 9);
+      assert.equal(await links.count(), desktop ? 10 : 9);
       const boxes = await links.evaluateAll((nodes) => nodes.map((node) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; }));
-      assert.equal(new Set(boxes.map((box) => Math.round(box.y))).size, desktop ? 1 : 3);
+      assert.equal(new Set(boxes.map((box) => Math.round(box.y))).size, desktop ? 2 : 3);
       assert.equal(new Set(boxes.map((box) => Math.round(box.x))).size, desktop ? 5 : 3);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'No page-level horizontal overflow');
     }
@@ -139,6 +139,6 @@ const { chromium } = require('playwright');
     assert.ok((await page.locator('input[type="text"],input[type="email"],input[type="tel"],button[role="combobox"]').evaluateAll((nodes) => nodes.map((node) => node.offsetHeight))).every((height) => height === 40), 'Settings input and phone-control heights match');
     await page.screenshot({ path: path.join(outputDir, 'admin-settings-mobile.png') });
     assert.deepEqual(errors, []);
-    console.log('PASS: mobile 3×3 / desktop 5-brand slides, five desktop product cards, large-font phone controls, no dropdown scroll jumps, keyboard/search selection, draft filters, price validation, Escape, no duplicate-key or browser errors.');
+    console.log('PASS: mobile 3×3 / desktop 5-column brand slides, five desktop product cards, large-font phone controls, no dropdown scroll jumps, keyboard/search selection, draft filters, price validation, Escape, no duplicate-key or browser errors.');
   } finally { await browser?.close(); await new Promise((resolve) => server.close(resolve)); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

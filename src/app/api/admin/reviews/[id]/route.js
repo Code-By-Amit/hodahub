@@ -7,11 +7,15 @@ export const PUT = routeHandler({
   handler: async ({ params, request }) => {
     const { id } = params;
     const body = await request.json();
-    const result = adminReviewSchema.partial().safeParse(body);
+    // The editor submits the complete review. Zod cannot partial() a refined schema.
+    const result = adminReviewSchema.safeParse(body);
     if (!result.success) {
       return ApiResponse.error(result.error.issues?.[0]?.message || 'Invalid review edit data', 400);
     }
-    const updated = await reviewService.updateReview(id, body);
+    if (body.isHidden !== undefined && typeof body.isHidden !== 'boolean') {
+      return ApiResponse.error('Invalid visibility setting', 400);
+    }
+    const updated = await reviewService.updateReview(id, { ...result.data, ...(body.isHidden !== undefined ? { isHidden: body.isHidden } : {}) });
     return ApiResponse.success({ review: updated, message: 'Review updated successfully!' });
   },
 });

@@ -69,6 +69,7 @@ export const addresses = pgTable('addresses', {
   userId: uuid('user_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
+  fullName: varchar('full_name', { length: 255 }),
   label: varchar('label', { length: 100 }),
   line1: text('line1').notNull(),
   line2: text('line2'),
@@ -224,6 +225,8 @@ export const coupons = pgTable('coupons', {
   code: varchar('code', { length: 50 }).notNull().unique(),
   type: couponTypeEnum('type').notNull(),
   value: decimal('value', { precision: 10, scale: 2 }).notNull(),
+  usageLimit: integer('usage_limit'),
+  perCustomerLimit: integer('per_customer_limit'),
   minOrderAmount: decimal('min_order_amount', {
     precision: 10,
     scale: 2,

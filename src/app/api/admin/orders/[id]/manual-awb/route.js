@@ -11,9 +11,12 @@ export async function POST(request, { params }) {
     const body = await request.json();
 
     const awbNumber = (body.awbNumber || '').toString().trim();
-    const courierProvider = (body.courierProvider || 'delhivery').toString().trim();
+    const courierProvider = 'delhivery';
+    if (body.courierProvider && String(body.courierProvider).toLowerCase() !== courierProvider) {
+      return NextResponse.json({ error: 'Only Delhivery tracking is supported' }, { status: 400 });
+    }
 
-    if (!awbNumber) {
+    if (!awbNumber || awbNumber.length > 100 || !/^[a-zA-Z0-9-]+$/.test(awbNumber)) {
       return NextResponse.json({ error: 'Tracking / AWB Number is required' }, { status: 400 });
     }
 
@@ -24,7 +27,7 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
-    if (!['packed', 'shipped'].includes(order.status) || (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid')) return NextResponse.json({ error: 'Pack the order and collect online payment before adding a shipment.' }, { status: 409 });
+    if (!['confirmed', 'packed', 'shipped'].includes(order.status) || (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid')) return NextResponse.json({ error: 'Confirm the order and collect online payment before adding a shipment.' }, { status: 409 });
     if (order.awbNumber && order.awbNumber !== awbNumber) return NextResponse.json({ error: 'A shipment already exists. Contact support before replacing it.' }, { status: 409 });
     if (order.status === 'cancelled') {
       return NextResponse.json({ error: 'Cannot add tracking number to a cancelled order' }, { status: 400 });
@@ -32,12 +35,12 @@ export async function POST(request, { params }) {
 
     const newStatus = ['pending', 'confirmed', 'packed'].includes(order.status) ? 'shipped' : order.status;
 
-    const [updatedOrder] = await db
+    const [updatedOrder] = await tx
       .update(orders)
       .set({
         awbNumber,
         courierProvider,
-        courierStatus: order.courierStatus || 'Manifested',
+        courierStatus: order.courierStatus || null,
         courierStatusUpdatedAt: new Date(),
         status: newStatus,
       })

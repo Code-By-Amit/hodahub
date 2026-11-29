@@ -34,6 +34,8 @@ export default function AdminCouponsPage() {
     code: '',
     type: 'percent',
     value: '',
+    usageLimit: '',
+    perCustomerLimit: '',
     minOrderAmount: '',
     expiresAt: '',
     isActive: true,
@@ -46,6 +48,8 @@ export default function AdminCouponsPage() {
       code: c.code,
       type: c.type,
       value: c.value,
+      usageLimit: c.usageLimit ?? '',
+      perCustomerLimit: c.perCustomerLimit ?? '',
       minOrderAmount: c.minOrderAmount || '',
       expiresAt: c.expiresAt ? new Date(c.expiresAt).toISOString().slice(0, 10) : '',
       isActive: c.isActive,
@@ -60,6 +64,8 @@ export default function AdminCouponsPage() {
       code: '',
       type: 'percent',
       value: '',
+      usageLimit: '',
+      perCustomerLimit: '',
       minOrderAmount: '',
       expiresAt: '',
       isActive: true,
@@ -73,6 +79,8 @@ export default function AdminCouponsPage() {
     const payload = {
       ...form,
       value: form.value ? parseFloat(form.value) : 0,
+      usageLimit: form.usageLimit === '' ? null : Number(form.usageLimit),
+      perCustomerLimit: form.perCustomerLimit === '' ? null : Number(form.perCustomerLimit),
       minOrderAmount: form.minOrderAmount ? parseFloat(form.minOrderAmount) : 0,
       expiresAt: form.expiresAt || null,
     };
@@ -151,6 +159,14 @@ export default function AdminCouponsPage() {
               </button>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-[10px] font-semibold text-warm-700">Total uses (blank = unlimited)
+                <input type="number" min="1" step="1" value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: e.target.value })} className="block w-full border border-warm-200 rounded-md p-2 mt-1 text-xs" />
+              </label>
+              <label className="text-[10px] font-semibold text-warm-700">Uses per customer (blank = unlimited)
+                <input type="number" min="1" step="1" value={form.perCustomerLimit} onChange={(e) => setForm({ ...form, perCustomerLimit: e.target.value })} className="block w-full border border-warm-200 rounded-md p-2 mt-1 text-xs" />
+              </label>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-semibold text-warm-700 mb-1">

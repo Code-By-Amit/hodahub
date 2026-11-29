@@ -71,6 +71,14 @@ export default function OrderDetailPage() {
     fetchOrder();
   }, [id]);
 
+  useEffect(() => {
+    if (!order?.awbNumber || ['delivered', 'cancelled'].includes(order.status)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchTracking(id);
+    }, 120000);
+    return () => clearInterval(timer);
+  }, [id, order?.awbNumber, order?.status]);
+
   async function fetchOrder() {
     try {
       const search = typeof window !== 'undefined' ? window.location.search : '';
@@ -418,7 +426,7 @@ export default function OrderDetailPage() {
               </p>
             </div>
             <span className="px-2 py-0.5 bg-brand-50 text-brand-700 text-[10px] font-bold rounded-md uppercase border border-brand-200">
-              {trackingInfo?.courierStatus || order.courierStatus || 'In Transit'}
+              {trackingInfo?.courierStatus || order.courierStatus || 'Awaiting courier update'}
             </span>
           </div>
 
@@ -442,7 +450,7 @@ export default function OrderDetailPage() {
               ))}
             </div>
           ) : (
-            <p className="text-[11px] text-warm-500 italic">Tracking scan updates will appear here once shipment moves.</p>
+            <p className="text-[11px] text-warm-500 italic">{trackingInfo?.unavailable ? 'Live courier tracking is temporarily unavailable. Please try again later.' : 'Tracking scan updates will appear here once the courier provides them.'}</p>
           )}
         </div>
       )}
@@ -587,6 +595,7 @@ export default function OrderDetailPage() {
           {address && (
             <div className="p-4 bg-white rounded-md border border-warm-200 shadow-xs">
               <h2 className="text-[13px] font-bold text-warm-900 mb-2 pb-2 border-b border-warm-100">Delivery Address</h2>
+              {(address.name || address.fullName) && <p className="text-[11px] font-bold text-warm-900">{address.name || address.fullName}</p>}
               {address.label && (
                 <p className="text-[10px] font-bold text-warm-900 uppercase tracking-wider mb-1">{address.label}</p>
               )}

@@ -9,9 +9,10 @@ import Image from 'next/image';
 import { useToast } from '@/components/ui/Toast';
 import Modal from '@/components/ui/Modal';
 import { Package, Phone } from 'lucide-react';
-import { FiArrowLeft, FiSend, FiCheck, FiX, FiRefreshCw, FiBox, FiCheckCircle, FiAlertTriangle, FiEdit3, FiExternalLink } from 'react-icons/fi';
+import { FiArrowLeft, FiCheck, FiX, FiExternalLink } from 'react-icons/fi';
 import { formatCurrency } from '@/lib/utils';
 import { ordersApi } from '@/lib/apiClient/orders.api';
+import { canTransitionOrder } from '@/lib/order-rules';
 
 const statusOptions = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'];
 const paymentStatusOptions = ['pending', 'paid', 'failed', 'refunded'];
@@ -40,16 +41,6 @@ export default function AdminOrderDetailPage() {
   const [actionReason, setActionReason] = useState('');
   const [updating, setUpdating] = useState(false);
 
-  // Part 1: Packing Step State (Persists across user actions)
-  const [packageWeight, setPackageWeight] = useState('');
-  const [packageLength, setPackageLength] = useState('');
-  const [packageWidth, setPackageWidth] = useState('');
-  const [packageHeight, setPackageHeight] = useState('');
-  const [packing, setPacking] = useState(false);
-  const [isEditingPackage, setIsEditingPackage] = useState(false);
-
-  // Shipment Creation State
-  const [creatingShipment, setCreatingShipment] = useState(false);
   const [trackingInfo, setTrackingInfo] = useState(null);
 
   // Manual AWB State
@@ -73,12 +64,6 @@ export default function AdminOrderDetailPage() {
         setNewStatus(data.order.status);
         setNewPaymentStatus(data.order.paymentStatus || 'pending');
 
-        // Populate packing state from order data if available
-        if (data.order.packageWeight) setPackageWeight(data.order.packageWeight);
-        if (data.order.packageLength) setPackageLength(data.order.packageLength);
-        if (data.order.packageWidth) setPackageWidth(data.order.packageWidth);
-        if (data.order.packageHeight) setPackageHeight(data.order.packageHeight);
-
         if (data.order?.awbNumber) {
           fetchTracking(id);
         }
@@ -94,61 +79,6 @@ export default function AdminOrderDetailPage() {
         setTrackingInfo(data);
       }
     } catch { }
-  }
-
-  // Part 1: Handle Submit Packing Details
-  async function handlePackOrder(e) {
-    if (e) e.preventDefault();
-
-    if (!packageWeight || parseFloat(packageWeight) <= 0) {
-      toast.error('Please enter a valid package weight in kg (e.g. 0.5)');
-      return;
-    }
-    if (
-      !packageLength ||
-      !packageWidth ||
-      !packageHeight ||
-      parseFloat(packageLength) <= 0 ||
-      parseFloat(packageWidth) <= 0 ||
-      parseFloat(packageHeight) <= 0
-    ) {
-      toast.error('Please enter valid package dimensions in cm (Length, Width, Height)');
-      return;
-    }
-
-    setPacking(true);
-    try {
-      await ordersApi.pack(id, {
-        packageWeight,
-        packageLength,
-        packageWidth,
-        packageHeight,
-      });
-      toast.success('Order packed successfully! Real shipment creation enabled.');
-      setIsEditingPackage(false);
-      fetchOrder();
-    } catch (err) {
-      toast.error(err.message || 'Failed to pack order');
-    }
-    setPacking(false);
-  }
-
-  // Real Shipment Creation (Uses DELHIVERY_ENV setting)
-  async function handleCreateShipment() {
-    if (!order?.packageWeight && (!packageWeight || !packageLength || !packageWidth || !packageHeight)) {
-      toast.error('Please complete order packing first!');
-      return;
-    }
-
-    setCreatingShipment(true);
-    try {
-      const data = await ordersApi.createShipment(id);
-      toast.success(`Shipment created successfully! AWB: ${data.order?.awbNumber || ''}`);
-      fetchOrder();
-    } catch (err) {
-      toast.error(err.message || 'Failed to create shipment');
-    }
-    setCreatingShipment(false);
   }
 
   // Handle Save Manual AWB Tracking Number
@@ -188,14 +118,18 @@ export default function AdminOrderDetailPage() {
     setUpdating(false);
   }
 
+  async function createGuestTrackingLink() {
+    try {
+      const data = await ordersApi.createGuestTrackingLink(id);
+      setOrder((previous) => ({ ...previous, accessCode: data.accessCode }));
+      toast.success('Private tracking link created');
+    } catch (err) {
+      toast.error(err.message || 'Unable to create tracking link');
+    }
+  }
+
   if (loading) return <div className="h-40 shimmer rounded-md" />;
   if (!order) return <p className="text-warm-500 text-[11px]">Order not found</p>;
-
-  const isPacked =
-    order.status === 'packed' ||
-    order.status === 'shipped' ||
-    order.status === 'delivered' ||
-    Boolean(order.packageWeight && parseFloat(order.packageWeight) > 0);
 
   return (
     <div>
@@ -240,223 +174,15 @@ export default function AdminOrderDetailPage() {
         </div>
       )}
 
-      {/* PART 1 & PART 3: Packing & Delhivery Integration Panel */}
       {order.status !== 'cancelled' && (
-        <div className="p-4 bg-white border border-warm-200 rounded-md mb-4 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-warm-100 pb-2.5">
-            <h3 className="font-bold text-warm-900 text-[13px] flex items-center gap-2">
-              <FiBox className="w-4 h-4 text-indigo-600" /> Delhivery Order Fulfillment & Packing Workflow
-            </h3>
-            {isPacked ? (
-              <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 text-[10px] font-bold rounded-full uppercase border border-indigo-200 flex items-center gap-1">
-                <FiCheckCircle className="w-3 h-3" /> Order Packed
-              </span>
-            ) : (
-              <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 text-[10px] font-bold rounded-full uppercase border border-amber-200 flex items-center gap-1">
-                <FiAlertTriangle className="w-3 h-3" /> Packing Required
-              </span>
-            )}
-          </div>
-
-          {/* STEP 1: Package Dimensions Form / Details Card */}
-          <div className="p-3 bg-warm-50/70 border border-warm-200 rounded-md">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold text-warm-900 flex items-center gap-1.5">
-                Step 1: Package Details (Weight & Dimensions)
-              </span>
-              {isPacked && !isEditingPackage && (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingPackage(true)}
-                  className="text-[10px] font-bold text-indigo-600 hover:underline"
-                >
-                  Edit Package Details
-                </button>
-              )}
-            </div>
-
-            {isPacked && !isEditingPackage ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white p-2.5 rounded border border-warm-200 text-[11px]">
-                <div>
-                  <span className="text-[10px] text-warm-500 block uppercase font-semibold">Weight</span>
-                  <span className="font-bold text-warm-900">{order.packageWeight || packageWeight} kg</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-warm-500 block uppercase font-semibold">Length</span>
-                  <span className="font-bold text-warm-900">{order.packageLength || packageLength} cm</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-warm-500 block uppercase font-semibold">Width</span>
-                  <span className="font-bold text-warm-900">{order.packageWidth || packageWidth} cm</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-warm-500 block uppercase font-semibold">Height</span>
-                  <span className="font-bold text-warm-900">{order.packageHeight || packageHeight} cm</span>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handlePackOrder} className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-semibold text-warm-700 uppercase mb-1">
-                      Weight (kg) *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.001"
-                      min="0.001"
-                      value={packageWeight}
-                      onChange={(e) => setPackageWeight(e.target.value)}
-                      placeholder="e.g. 0.5"
-                      className="w-full px-2.5 py-1.5 border border-warm-200 rounded text-[11px] bg-white outline-none focus:border-indigo-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-warm-700 uppercase mb-1">
-                      Length (cm) *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      value={packageLength}
-                      onChange={(e) => setPackageLength(e.target.value)}
-                      placeholder="e.g. 20"
-                      className="w-full px-2.5 py-1.5 border border-warm-200 rounded text-[11px] bg-white outline-none focus:border-indigo-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-warm-700 uppercase mb-1">
-                      Width (cm) *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      value={packageWidth}
-                      onChange={(e) => setPackageWidth(e.target.value)}
-                      placeholder="e.g. 15"
-                      className="w-full px-2.5 py-1.5 border border-warm-200 rounded text-[11px] bg-white outline-none focus:border-indigo-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-warm-700 uppercase mb-1">
-                      Height (cm) *
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.1"
-                      value={packageHeight}
-                      onChange={(e) => setPackageHeight(e.target.value)}
-                      placeholder="e.g. 10"
-                      className="w-full px-2.5 py-1.5 border border-warm-200 rounded text-[11px] bg-white outline-none focus:border-indigo-500"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="submit"
-                    disabled={packing}
-                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {packing ? 'Saving & Packing...' : 'Save Package & Pack Order'}
-                  </button>
-                  {isEditingPackage && (
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingPackage(false)}
-                      className="px-3 py-1.5 border border-warm-300 text-[11px] font-semibold text-warm-700 rounded hover:bg-warm-100"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-              </form>
-            )}
-          </div>
-
-          {/* STEP 2: Delhivery Shipment Actions & Waybill Status */}
-          <div>
-            <span className="text-[11px] font-bold text-warm-900 block mb-2">
-              Step 2: Courier Waybill & Dispatch
-            </span>
-
-            {order.awbNumber ? (
-              <div className="p-3 bg-brand-50/60 border border-brand-200 rounded-md">
-                <p className="text-[11px] text-warm-800 font-mono">
-                  Waybill / AWB Number: <span className="font-bold text-brand-700 text-[12px]">{order.awbNumber}</span>
-                </p>
-                <p className="text-[11px] text-warm-600 mt-1">
-                  Courier Status: <span className="font-bold text-warm-900">{trackingInfo?.courierStatus || order.courierStatus || 'Manifested'}</span>
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white border border-warm-200 rounded-md">
-                <div>
-                  <p className="text-[11px] text-warm-700 font-medium">
-                    {isPacked
-                      ? 'Package details confirmed. Ready to create live shipment or enter tracking number.'
-                      : 'Please enter package weight & dimensions in Step 1 above to enable shipment creation.'}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Manual AWB Entry Button */}
-                  <button
-                    type="button"
-                    onClick={() => setShowManualAwbModal(true)}
-                    className="px-3 py-1.5 bg-white text-warm-800 border border-warm-300 hover:bg-warm-50 text-[11px] font-bold rounded transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    title="Manually enter an AWB generated externally or directly via Delhivery panel"
-                  >
-                    <FiEdit3 className="w-3.5 h-3.5 text-warm-600" />
-                    <span>Enter AWB Manually</span>
-                  </button>
-
-                  {/* Real Create Shipment Button */}
-                  <button
-                    type="button"
-                    onClick={handleCreateShipment}
-                    disabled={creatingShipment || !isPacked}
-                    className="px-3.5 py-1.5 bg-warm-900 hover:bg-warm-800 text-white text-[11px] font-bold rounded transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  >
-                    {creatingShipment ? (
-                      <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <FiSend className="w-3.5 h-3.5" />
-                    )}
-                    <span>Create Shipment</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Tracking Movement Timeline */}
-            {order.awbNumber && trackingInfo?.events && trackingInfo.events.length > 0 && (
-              <div className="mt-3 pt-3 border-t border-warm-100 space-y-2">
-                <p className="text-[10px] font-bold text-warm-700 uppercase tracking-wider">Shipment Movement History</p>
-                <div className="space-y-2">
-                  {trackingInfo.events.map((evt, idx) => (
-                    <div key={idx} className="flex items-start gap-2.5 text-[10px]">
-                      <div className="w-1.5 h-1.5 rounded-full bg-brand-600 mt-1 shrink-0" />
-                      <div>
-                        <span className="font-bold text-warm-900">{evt.status}</span>
-                        {evt.location && <span className="text-warm-500 font-medium ml-1.5">({evt.location})</span>}
-                        {evt.remark && <p className="text-warm-500 italic text-[9px]">{evt.remark}</p>}
-                        <p className="text-warm-400 text-[9px]">{new Date(evt.eventTimestamp || evt.createdAt).toLocaleString()}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <section className="p-4 bg-white border border-warm-200 rounded-md mb-4 space-y-3">
+          <h3 className="font-bold text-warm-900 text-[13px]">Shipment tracking</h3>
+          {order.awbNumber ? <p className="text-sm">AWB: <strong>{order.awbNumber}</strong> · {trackingInfo?.courierStatus || order.courierStatus || 'Awaiting courier update'}</p> : <p className="text-sm text-warm-600">Enter the AWB assigned by Delhivery after confirming the order.</p>}
+          {!order.awbNumber && <button type="button" onClick={() => setShowManualAwbModal(true)} className="px-3 py-2 bg-warm-900 text-white rounded text-xs font-bold">Enter AWB manually</button>}
+          {!order.userId && order.accessCode && <div className="space-y-1"><p className="text-xs text-warm-600">Share this private tracking link with the guest customer:</p><input readOnly aria-label="Guest tracking link" className="w-full border border-warm-200 rounded px-2 py-2 text-xs" value={typeof window === 'undefined' ? '' : window.location.origin + '/orders/' + order.id + '?accessCode=' + encodeURIComponent(order.accessCode)} /></div>}
+          {!order.userId && order.accessCode && <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(window.location.origin + '/orders/' + order.id + '?accessCode=' + encodeURIComponent(order.accessCode)); toast.success('Tracking link copied'); } catch { toast.error('Please copy the link from the field above'); } }} className="px-3 py-2 border rounded text-xs font-bold">Copy tracking link</button>}
+          {!order.userId && !order.accessCode && <button type="button" onClick={createGuestTrackingLink} className="px-3 py-2 border rounded text-xs font-bold">Create guest tracking link</button>}
+        </section>
       )}
 
       {/* Cancellation Banner */}
@@ -608,7 +334,7 @@ export default function AdminOrderDetailPage() {
                     className="flex-1 px-2.5 py-1.5 border border-warm-200 rounded-md text-[11px] outline-none bg-white capitalize"
                   >
                     {statusOptions.map((s) => (
-                      <option key={s} value={s}>
+                      <option key={s} value={s} disabled={!canTransitionOrder(order.status, s) || (s === 'shipped' && !order.awbNumber)}>
                         {s}
                       </option>
                     ))}
@@ -621,6 +347,7 @@ export default function AdminOrderDetailPage() {
                     Save Status
                   </button>
                 </div>
+                <p className="mt-1 text-[10px] text-warm-500">Follow the next status in sequence. Enter the Delhivery AWB to mark a confirmed order as shipped.</p>
               </div>
 
               <div>
@@ -690,6 +417,7 @@ export default function AdminOrderDetailPage() {
           {address && (
             <div className="p-3.5 bg-white rounded-md border border-warm-100">
               <h2 className="font-semibold text-warm-900 text-[13px] mb-1.5">Delivery Address</h2>
+              {(address.name || address.fullName) && <p className="text-[11px] font-bold text-warm-900">{address.name || address.fullName}</p>}
               <p className="text-[11px] text-warm-700">{address.line1}{address.line2 ? `, ${address.line2}` : ''}</p>
               <p className="text-[11px] text-warm-500">
                 {address.city}, {address.state} — {address.pincode}
@@ -728,7 +456,7 @@ export default function AdminOrderDetailPage() {
       >
         <form onSubmit={handleSaveManualAwb} className="space-y-3 text-[11px]">
           <p className="text-warm-600">
-            For shipments created directly through Delhivery&apos;s dashboard or another carrier, paste the AWB tracking number here.
+            Enter the AWB created in Delhivery. Saving it marks the confirmed order as shipped.
           </p>
           <div>
             <label className="block text-[10px] font-bold text-warm-700 uppercase mb-1">

@@ -33,7 +33,6 @@ export async function POST(request, { params }) {
         } else if (action === 'update_status' && status) {
           if (!canTransitionOrder(order.status, status)) throw new Error('This order status transition is not allowed.');
           if (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid') throw new Error('Online payment must be collected before confirming or fulfilling the order.');
-          if (status === 'packed') throw new Error('Use Pack Order to record package dimensions before packing.');
           if (status === 'shipped' && !order.awbNumber) throw new Error('Create or record a shipment before marking the order shipped.');
           patch = { status, ...(status === 'delivered' ? { deliveredAt: order.deliveredAt || new Date() } : {}) };
           description = 'Order status updated to ' + status + '.';

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { coupons } from '@/lib/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { coupons, orders } from '@/lib/db/schema';
+import { eq, and, sql } from 'drizzle-orm';
 import { checkRateLimit, getClientIP } from '@/lib/rateLimit';
 
 export async function POST(request) {
@@ -25,6 +25,11 @@ export async function POST(request) {
       .limit(1);
 
     if (!coupon) return NextResponse.json({ error: 'Invalid coupon code' }, { status: 404 });
+
+    if (coupon.usageLimit) {
+      const [usage] = await db.select({ count: sql`count(*)::int` }).from(orders).where(and(eq(orders.couponCode, coupon.code), sql`${orders.status} <> 'cancelled'`));
+      if (usage.count >= coupon.usageLimit) return NextResponse.json({ error: 'This coupon has reached its usage limit' }, { status: 400 });
+    }
 
     if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) {
       return NextResponse.json({ error: 'This coupon has expired' }, { status: 400 });
