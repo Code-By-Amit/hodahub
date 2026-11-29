@@ -2,6 +2,9 @@
 const nextConfig = {
   allowedDevOrigins: ['nontragical-untaxing-laurette.ngrok-free.dev'],
   reactCompiler: true,
+  async headers() {
+    return [{ source: '/track-order/:path*', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }, { key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' }, { key: 'Cache-Control', value: 'no-store' }] }];
+  },
   images: {
     loader: 'custom',
     loaderFile: './src/lib/image-loader.js',

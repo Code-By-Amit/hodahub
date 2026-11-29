@@ -13,7 +13,7 @@ export default function TrackOrderPage() {
     event.preventDefault();
     try {
       const url = new URL(link.trim(), window.location.origin);
-      if (url.origin !== window.location.origin || !/^\/orders\/[0-9a-f-]{36}$/i.test(url.pathname) || !url.searchParams.get('accessCode')) throw new Error('invalid');
+      if (url.origin !== window.location.origin || !/^\/(?:orders|track-order)\/[0-9a-f-]{36}$/i.test(url.pathname) || !url.searchParams.get('accessCode')) throw new Error('invalid');
       router.push(`${url.pathname}?accessCode=${encodeURIComponent(url.searchParams.get('accessCode'))}`);
     } catch {
       setError('Enter the private HodaHub tracking link shared with you.');

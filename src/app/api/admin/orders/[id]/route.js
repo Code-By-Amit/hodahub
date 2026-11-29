@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { orders, orderItems, orderStatusHistory, products, addresses, users, orderItemAddons } from '@/lib/db/schema';
 import { eq, asc, inArray } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
+import { createTrackingToken } from '@/lib/tracking-access';
 
 export async function GET(request, { params }) {
   try {
@@ -80,7 +81,7 @@ export async function GET(request, { params }) {
       };
     }
 
-    return NextResponse.json({ order, items, history, address, customer });
+    return NextResponse.json({ order, items, history, address, customer, trackingCode: createTrackingToken(order.accessCode, order.id) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('Fetch admin order by ID error:', error);
     if (error.message === 'Unauthorized' || error.message === 'Forbidden')

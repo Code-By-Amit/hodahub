@@ -56,7 +56,7 @@ export default function MetaPixel() {
   // When consent is active: install the stub with init and PageView, then load fbevents.js.
   // When consent is revoked: signal Meta to revoke cookies.
   useEffect(() => {
-    if (granted && PIXEL_ID && !(pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) {
+    if (granted && PIXEL_ID && !(pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) {
       installStub(PIXEL_ID);
     } else {
       window.fbq?.('consent', 'revoke');
@@ -69,7 +69,7 @@ export default function MetaPixel() {
   }
 
   // Do not render in admin or if pixel ID missing or consent denied
-  if (!PIXEL_ID || !granted || (pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) return null;
+  if (!PIXEL_ID || !granted || (pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) return null;
 
   return (
     <>

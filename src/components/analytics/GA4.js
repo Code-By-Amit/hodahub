@@ -22,7 +22,7 @@ export default function GA4() {
       firstLoad.current = false;
       return;
     }
-    if (typeof window !== 'undefined' && GA_ID && granted && window.gtag && !(pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) {
+    if (typeof window !== 'undefined' && GA_ID && granted && window.gtag && !(pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) {
       window.gtag('event', 'page_view', {
         page_path: pathname,
         page_location: typeof window !== 'undefined' ? window.location.origin + pathname : undefined,
@@ -31,7 +31,7 @@ export default function GA4() {
     }
   }, [pathname, searchParams, granted]);
 
-  if (!GA_ID || !granted || (pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) return null;
+  if (!GA_ID || !granted || (pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) return null;
 
   return (
     <>
@@ -48,8 +48,8 @@ export default function GA4() {
           setReady();
           // Initial page view event
           gtag('event', 'page_view', {
-            page_path: pathname + (searchParams?.toString() ? `?${searchParams}` : ''),
-            page_location: typeof window !== 'undefined' ? window.location.href : undefined,
+            page_path: pathname,
+            page_location: typeof window !== 'undefined' ? window.location.origin + pathname : undefined,
             page_title: document.title,
           });
         }}

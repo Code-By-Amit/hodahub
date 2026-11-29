@@ -13,7 +13,7 @@ export default function AnalyticsTracker() {
 
   useEffect(() => {
     // Ignore admin routes
-    if (consent !== 'granted' || !pathname || pathname.startsWith('/admin') || pathname.startsWith('/api') || pathname.startsWith('/orders/') || pathname.startsWith('/reset-password')) {
+    if (consent !== 'granted' || !pathname || pathname.startsWith('/admin') || pathname.startsWith('/api') || pathname.startsWith('/orders/') || pathname.startsWith('/track-order/') || pathname.startsWith('/reset-password')) {
       return;
     }
 
