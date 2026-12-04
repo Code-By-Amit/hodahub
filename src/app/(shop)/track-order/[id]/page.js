@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { FiPackage, FiTruck } from 'react-icons/fi';
+import ShipmentTimeline from '@/components/storefront/ShipmentTimeline';
 
 export default function SharedTrackingPage() {
   const { id } = useParams();
@@ -40,9 +41,8 @@ export default function SharedTrackingPage() {
     {tracking && <section className="mt-6 rounded-lg border border-warm-200 bg-white p-4 sm:p-5">
       <div className="flex items-start gap-3"><FiPackage className="mt-0.5 h-5 w-5 text-brand-600" /><div><h2 className="text-sm font-bold text-warm-900">Order status</h2><p className="mt-1 text-sm capitalize text-warm-700">{tracking.orderStatus}</p></div></div>
       {tracking.awbNumber ? <div className="mt-5 border-t border-warm-100 pt-4">
-        <div className="flex items-start gap-3"><FiTruck className="mt-0.5 h-5 w-5 text-brand-600" /><div><h2 className="text-sm font-bold text-warm-900">Delhivery tracking</h2><p className="mt-1 break-all text-xs text-warm-500">AWB: {tracking.awbNumber}</p><p className="mt-2 text-sm text-warm-700">{tracking.courierStatus || 'Awaiting courier update'}</p></div></div>
-        {tracking.unavailable && <p className="mt-3 text-xs text-warm-500">Live courier updates are temporarily unavailable. Please try again later.</p>}
-        {tracking.events?.length > 0 && <ol className="mt-4 space-y-3 border-l border-warm-200 pl-4">{tracking.events.map((event, index) => <li key={`${event.eventTimestamp}-${index}`} className="text-xs text-warm-600"><p className="font-semibold text-warm-900">{event.status}</p>{event.location && <p className="mt-1">{event.location}</p>}{event.eventTimestamp && !Number.isNaN(Date.parse(event.eventTimestamp)) && <p className="mt-1 text-warm-400">{new Date(event.eventTimestamp).toLocaleString('en-IN')}</p>}</li>)}</ol>}
+        <div className="mb-4 flex items-start gap-3"><FiTruck className="mt-0.5 h-5 w-5 text-brand-600" /><div><h2 className="text-sm font-bold text-warm-900">Shipment tracking</h2><p className="mt-1 break-all text-xs text-warm-500">AWB: {tracking.awbNumber}</p></div></div>
+        <ShipmentTimeline tracking={tracking} orderStatus={tracking.orderStatus} />
       </div> : <p className="mt-4 border-t border-warm-100 pt-4 text-sm text-warm-600">Tracking details will appear here when available.</p>}
     </section>}
     <p className="mt-5 text-xs text-warm-500">Need help? <Link href="/contact" className="text-brand-600 underline">Contact us</Link>.</p>

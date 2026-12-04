@@ -5,6 +5,7 @@ import { eq, asc } from 'drizzle-orm';
 import { getAuthUser } from '@/lib/auth';
 import { canAccessOrder } from '@/lib/order-access';
 import { trackDelhiveryShipment } from '@/lib/delhivery';
+import { syncCourierOrder } from '@/lib/sync-courier-order';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,17 +29,24 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
+    const codDue = order.paymentMethod === 'cod' && !['paid', 'refunded'].includes(order.paymentStatus) ? Math.max(0, Number(order.totalAmount || 0) - (order.codAdvancePaidAt ? Number(order.codAdvanceAmount || 0) : 0)) : null;
     if (!order.awbNumber) {
       return NextResponse.json({
         status: order.status || 'Pending',
         courierProvider: order.courierProvider || 'delhivery',
         awbNumber: null,
+        codDue,
         events: [],
       });
     }
 
+    if (order.courierProvider && order.courierProvider.toLowerCase() !== 'delhivery') {
+      const events = await db.select().from(shipmentTrackingEvents).where(eq(shipmentTrackingEvents.orderId, id)).orderBy(asc(shipmentTrackingEvents.eventTimestamp));
+      return NextResponse.json({ courierProvider: order.courierProvider, awbNumber: order.awbNumber, orderStatus: order.status, courierStatus: order.courierStatus, codDue, manual: true, events });
+    }
     // Live track fetch
     const trackingInfo = await trackDelhiveryShipment(order.awbNumber);
+    const orderStatus = await syncCourierOrder(order, trackingInfo);
 
     // Update courier status on order
     if (trackingInfo.status && trackingInfo.status !== order.courierStatus) {
@@ -87,8 +95,12 @@ export async function GET(request, { params }) {
 
     return NextResponse.json({
       courierProvider: order.courierProvider || 'delhivery',
+      codDue,
+      orderStatus,
       awbNumber: order.awbNumber,
-      courierStatus: trackingInfo.status || order.courierStatus || 'Tracking unavailable',
+      courierStatus: trackingInfo.status || (trackingInfo.unavailable ? null : order.courierStatus) || 'Tracking unavailable',
+      statusType: trackingInfo.statusType || null,
+      expectedDeliveryDate: trackingInfo.expectedDeliveryDate || null,
       unavailable: Boolean(trackingInfo.unavailable),
       events: cachedEvents.length > 0 ? cachedEvents : trackingInfo.events || [],
     });

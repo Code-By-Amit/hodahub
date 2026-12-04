@@ -1,5 +1,6 @@
 'use client';
 
+import ShipmentTimeline from '@/components/storefront/ShipmentTimeline';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -102,6 +103,7 @@ export default function OrderDetailPage() {
       const data = await ordersApi.getTracking(orderId, search);
       if (data) {
         setTrackingInfo(data);
+        if (data.orderStatus) setOrder((previous) => previous ? { ...previous, status: data.orderStatus } : previous);
       }
     } catch {}
   }
@@ -419,39 +421,18 @@ export default function OrderDetailPage() {
           <div className="flex items-center justify-between border-b border-warm-100 pb-2.5 mb-3">
             <div>
               <h2 className="text-[13px] font-bold text-warm-900 flex items-center gap-1.5">
-                <FiTruck className="w-4 h-4 text-brand-600" /> Delhivery Courier Tracking
+                <FiTruck className="w-4 h-4 text-brand-600" /> Shipment Tracking
               </h2>
               <p className="text-[10px] text-warm-500 font-mono mt-0.5">
                 AWB / Waybill: <span className="font-bold text-warm-900">{order.awbNumber}</span>
               </p>
             </div>
             <span className="px-2 py-0.5 bg-brand-50 text-brand-700 text-[10px] font-bold rounded-md uppercase border border-brand-200">
-              {trackingInfo?.courierStatus || order.courierStatus || 'Awaiting courier update'}
+              {trackingInfo?.courierStatus || (!trackingInfo?.unavailable && order.courierStatus) || 'Awaiting courier update'}
             </span>
           </div>
 
-          {trackingInfo?.events && trackingInfo.events.length > 0 ? (
-            <div className="space-y-3 pt-1">
-              {trackingInfo.events.map((evt, idx) => (
-                <div key={idx} className="flex items-start gap-3">
-                  <div className="relative flex flex-col items-center">
-                    <div className="w-2.5 h-2.5 rounded-full bg-brand-600 mt-1" />
-                    {idx < trackingInfo.events.length - 1 && <div className="w-0.5 flex-1 bg-brand-200 mt-1" />}
-                  </div>
-                  <div className="text-[11px] pb-1">
-                    <p className="font-bold text-warm-900">{evt.status}</p>
-                    {evt.location && <p className="text-[10px] text-warm-600 font-medium">Location: {evt.location}</p>}
-                    {evt.remark && <p className="text-[10px] text-warm-500 italic">{evt.remark}</p>}
-                    <p className="text-[9px] text-warm-400 mt-0.5">
-                      {new Date(evt.eventTimestamp || evt.createdAt).toLocaleString()}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[11px] text-warm-500 italic">{trackingInfo?.unavailable ? 'Live courier tracking is temporarily unavailable. Please try again later.' : 'Tracking scan updates will appear here once the courier provides them.'}</p>
-          )}
+          <ShipmentTimeline tracking={trackingInfo || { courierProvider: order.courierProvider || 'Delhivery', courierStatus: order.courierStatus }} orderStatus={trackingInfo?.orderStatus || order.status} />
         </div>
       )}
 

@@ -50,7 +50,10 @@ export default function AdminOrderDetailPage() {
   // Manual AWB State
   const [showManualAwbModal, setShowManualAwbModal] = useState(false);
   const [manualAwbNumber, setManualAwbNumber] = useState('');
+  const [courierChoice, setCourierChoice] = useState('delhivery');
+  const [otherCourier, setOtherCourier] = useState('');
   const [savingManualAwb, setSavingManualAwb] = useState(false);
+  const [manualTrackingStatus, setManualTrackingStatus] = useState('Manifested');
 
   useEffect(() => {
     fetchOrder();
@@ -67,6 +70,7 @@ export default function AdminOrderDetailPage() {
         setCustomer(data.customer);
         setNewStatus(data.order.status);
         setNewPaymentStatus(data.order.paymentStatus || 'pending');
+        setManualTrackingStatus(data.order.courierStatus || 'Manifested');
 
         if (data.order?.awbNumber) {
           fetchTracking(id);
@@ -92,9 +96,13 @@ export default function AdminOrderDetailPage() {
       toast.error('Please enter a valid tracking/AWB number');
       return;
     }
+    if (courierChoice === 'other' && !otherCourier.trim()) {
+      toast.error('Please enter the courier name');
+      return;
+    }
     setSavingManualAwb(true);
     try {
-      await ordersApi.manualAwb(id, { awbNumber: manualAwbNumber.trim() });
+      await ordersApi.manualAwb(id, { awbNumber: manualAwbNumber.trim(), courierProvider: courierChoice === 'delhivery' ? 'delhivery' : otherCourier.trim() });
       toast.success('AWB number saved.');
       setShowManualAwbModal(false);
       setManualAwbNumber('');
@@ -119,6 +127,16 @@ export default function AdminOrderDetailPage() {
     } catch (err) {
       toast.error(err.message || 'Failed to execute action');
     }
+    setUpdating(false);
+  }
+
+  async function saveManualTracking() {
+    setUpdating(true);
+    try {
+      await ordersApi.updateManualTracking(id, { status: manualTrackingStatus });
+      toast.success('Tracking status updated.');
+      await fetchOrder();
+    } catch (err) { toast.error(err.message || 'Failed to update tracking status'); }
     setUpdating(false);
   }
 
@@ -185,12 +203,13 @@ export default function AdminOrderDetailPage() {
               <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-600"><Truck className="h-[16px] w-[16px]" aria-hidden="true" /></span>
               <div className="min-w-0">
                 <h3 id="shipment-tracking-heading" className="text-[13px] font-bold text-warm-900">Shipment tracking</h3>
-                <p className="mt-0.5 text-[11px] text-warm-500">Delhivery</p>
+                <p className="mt-0.5 text-[11px] text-warm-500">{order.awbNumber ? (order.courierProvider || 'Delhivery') : 'Add courier details'}</p>
               </div>
             </div>
             {!order.awbNumber && <button type="button" onClick={() => setShowManualAwbModal(true)} className={primaryButton}><Plus className="h-[14px] w-[14px]" aria-hidden="true" /> Add AWB</button>}
           </div>
           {order.awbNumber && <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-warm-50 px-3 py-2 text-[11px]"><p className="min-w-0 text-warm-600">AWB <strong className="ml-1 break-all font-mono text-warm-900">{order.awbNumber}</strong></p><p className="text-warm-600">Status <span className="ml-1 font-semibold text-warm-900">{trackingInfo?.courierStatus || order.courierStatus || 'Awaiting courier update'}</span></p></div>}
+          {order.awbNumber && order.courierProvider && order.courierProvider.toLowerCase() !== 'delhivery' && order.status !== 'delivered' && <div className="mt-3 flex flex-wrap items-center gap-2"><CustomSelectField aria-label="Manual courier status" value={manualTrackingStatus} onChange={(e) => setManualTrackingStatus(e.target.value)} containerClassName="flex-[1_1_160px]"><option value="Manifested">Manifested</option><option value="Picked up">Picked up</option><option value="In transit">In transit</option><option value="Out for delivery">Out for delivery</option><option value="Delivered">Delivered</option></CustomSelectField><button type="button" onClick={saveManualTracking} disabled={updating} className={primaryButton}>Save tracking status</button></div>}
           {order.trackingCode && <div className="mt-4 border-t border-warm-100 pt-4"><label htmlFor="customer-tracking-link" className="block text-[11px] font-semibold text-warm-700">Customer tracking link</label><p className="mt-1 text-[11px] text-warm-500">Share this private link with the customer.</p><div className="mt-2 flex flex-wrap items-center gap-2"><input id="customer-tracking-link" readOnly aria-label="Customer tracking link" className="min-w-0 flex-[1_1_160px] rounded-lg border border-warm-200 bg-warm-50 px-3 text-sm text-warm-700" value={typeof window === 'undefined' ? '' : window.location.origin + '/track-order/' + order.id + '?accessCode=' + encodeURIComponent(order.trackingCode)} /><button type="button" onClick={async () => { try { await navigator.clipboard.writeText(window.location.origin + '/track-order/' + order.id + '?accessCode=' + encodeURIComponent(order.trackingCode)); toast.success('Tracking link copied'); } catch { toast.error('Please copy the link from the field above'); } }} className={secondaryButton}><Copy className="h-[14px] w-[14px]" aria-hidden="true" /> Copy link</button></div></div>}
           {!order.trackingCode && <div className="mt-4 border-t border-warm-100 pt-4"><p className="text-[11px] text-warm-600">Create a private tracking link for the customer.</p><button type="button" onClick={createTrackingLink} className={`${secondaryButton} mt-2`}>Create tracking link</button></div>}
         </section>
@@ -361,7 +380,7 @@ export default function AdminOrderDetailPage() {
                     Save Status
                   </button>
                 </div>
-                <p className="mt-1 text-[10px] text-warm-500">Add the Delhivery AWB first, then mark the order shipped after dispatch.</p>
+                <p className="mt-1 text-[10px] text-warm-500">Add an AWB before marking the order shipped.</p>
               </div>
 
               <div>
@@ -470,10 +489,18 @@ export default function AdminOrderDetailPage() {
       <Modal
         isOpen={showManualAwbModal}
         onClose={() => setShowManualAwbModal(false)}
-        title="Add Delhivery AWB"
+        title="Add courier tracking"
         size="sm"
       >
         <form onSubmit={handleSaveManualAwb} className="space-y-4">
+          <div>
+            <label htmlFor="courier-choice" className="block text-[10px] font-bold text-warm-700 uppercase mb-1">Courier *</label>
+            <CustomSelectField id="courier-choice" value={courierChoice} onChange={(e) => setCourierChoice(e.target.value)}>
+              <option value="delhivery">Delhivery (live tracking)</option>
+              <option value="other">Other courier (manual status)</option>
+            </CustomSelectField>
+          </div>
+          {courierChoice === 'other' && <div><label htmlFor="other-courier" className="block text-[10px] font-bold text-warm-700 uppercase mb-1">Courier name *</label><input id="other-courier" value={otherCourier} onChange={(e) => setOtherCourier(e.target.value)} maxLength={50} required className="w-full rounded-md border border-warm-200 px-3 text-sm" placeholder="e.g. Blue Dart" /></div>}
           <div>
             <label htmlFor="manual-awb" className="block text-[10px] font-bold text-warm-700 uppercase mb-1">
               AWB / Waybill Number *

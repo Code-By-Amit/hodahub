@@ -36,6 +36,7 @@ export const ordersApi = {
   createShipment: (id, data, opts) => api.post(`/api/admin/orders/${id}/shipment`, data, opts),
 
   manualAwb: (id, data, opts) => api.post(`/api/admin/orders/${id}/manual-awb`, data, opts),
+  updateManualTracking: (id, data, opts) => api.post(`/api/admin/orders/${id}/manual-tracking`, data, opts),
   createTrackingLink: (id, opts) => api.post(`/api/admin/orders/${id}/tracking-link`, {}, opts),
 
   testShipment: (id, opts) => api.post(`/api/admin/orders/${id}/test-shipment`, {}, opts),

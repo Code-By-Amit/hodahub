@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { orders, shipmentTrackingEvents, orderStatusHistory } from '@/lib/db/schema';
-import { eq, and, asc, isNotNull, notInArray } from 'drizzle-orm';
+import { eq, and, asc, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { trackDelhiveryShipment } from '@/lib/delhivery';
 import { courierOrderStatus } from '@/lib/order-rules';
 
@@ -26,6 +26,7 @@ export async function GET(request) {
       .where(
         and(
           isNotNull(orders.awbNumber),
+          sql`lower(coalesce(${orders.courierProvider}, 'delhivery')) = 'delhivery'`,
           notInArray(orders.status, ['delivered', 'cancelled'])
         )
       ).orderBy(asc(orders.courierStatusUpdatedAt), asc(orders.createdAt)).limit(100);
@@ -44,6 +45,7 @@ export async function GET(request) {
     // Process orders sequentially to avoid rate-limiting
     for (const order of activeOrders) {
       try {
+        if (order.courierProvider && order.courierProvider.toLowerCase() !== 'delhivery') continue;
         const trackingInfo = await trackDelhiveryShipment(order.awbNumber);
 
         if (!trackingInfo || !trackingInfo.status || trackingInfo.unavailable) continue;
@@ -96,7 +98,7 @@ export async function GET(request) {
         }
 
         // Check if courier status maps to a new order-level status
-        const mappedOrderStatus = courierOrderStatus(trackingInfo.status, order.status);
+        const mappedOrderStatus = (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid') ? null : courierOrderStatus(trackingInfo.status, order.status, trackingInfo.statusType);
         let orderStatusChanged = false;
 
         if (mappedOrderStatus && mappedOrderStatus !== order.status) {

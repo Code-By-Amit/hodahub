@@ -74,6 +74,26 @@ test('saving an AWB does not change a packed order status', async () => {
   assert.equal(globalThis.__awbHistory.status, 'packed');
 });
 
+const manualMocks = {
+  ...awbMocks,
+  '@/lib/db/schema': 'export const orders={id:"id"};export const orderStatusHistory={};export const shipmentTrackingEvents={};',
+};
+const manualBundle = await build({entryPoints:['src/app/api/admin/orders/[id]/manual-tracking/route.js'],bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'manual-tracking-fixtures',setup(builder){builder.onResolve({filter:/^(next\/server|drizzle-orm|@\/lib\/(db(?:\/schema)?|auth))$/},({path:name})=>({path:name,namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},({path:name})=>({contents:manualMocks[name],loader:'js'}));}}]});
+const manualModule={exports:{}};
+new Function('require','module','exports',manualBundle.outputFiles[0].text)(createRequire(import.meta.url),manualModule,manualModule.exports);
+test('other couriers advance manually and reject backwards updates',async()=>{
+  globalThis.__awbOrder={id:'order-1',status:'confirmed',paymentMethod:'cod',paymentStatus:'pending',awbNumber:'12345678',courierProvider:'Blue Dart',courierStatus:'Manifested'};
+  const request=(status)=>new Request('http://localhost/',{method:'POST',body:JSON.stringify({status})});
+  const context={params:Promise.resolve({id:'order-1'})};
+  assert.equal((await manualModule.exports.POST(request('Out for delivery'),context)).status,200);
+  assert.equal(globalThis.__awbPatch.status,'shipped');
+  assert.equal(globalThis.__awbPatch.courierStatus,'Out for delivery');
+  globalThis.__awbOrder={...globalThis.__awbOrder,status:'shipped',courierStatus:'Out for delivery'};
+  assert.equal((await manualModule.exports.POST(request('In transit'),context)).status,409);
+  globalThis.__awbOrder.courierProvider='delhivery';
+  assert.equal((await manualModule.exports.POST(request('Delivered'),context)).status,409);
+});
+
 const statusMocks = {
   ...awbMocks,
   '@/lib/db/schema': 'export const orders = {id:"id"}; export const orderStatusHistory = {}; export const users = {};',
@@ -108,9 +128,10 @@ const trackingMocks = {
   '@/lib/auth': 'export const getAuthUser = async () => null;',
   '@/lib/order-access': 'export const canAccessOrder = (user, order, code) => code === order.accessCode;',
   '@/lib/delhivery': 'export const trackDelhiveryShipment = async (awb) => {globalThis.__trackedAwb=awb; return {status:"In Transit",events:[]};};',
+  '@/lib/sync-courier-order': 'export const syncCourierOrder=async (order)=>order.status;',
   '@/lib/db': `export const db={select:()=>({from(table){this.table=table;return this},where(){return this},limit:async()=>[globalThis.__trackingOrder],orderBy:async()=>[]}), update:()=>({set(){return this},where:async()=>{}})};`,
 };
-const trackingBundle = await build({entryPoints:['src/app/api/orders/[id]/tracking/route.js'],bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'tracking-fixtures',setup(builder){builder.onResolve({filter:/^(next\/server|drizzle-orm|@\/lib\/(db(?:\/schema)?|auth|order-access|delhivery))$/},({path:name})=>({path:name,namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},({path:name})=>({contents:trackingMocks[name],loader:'js'}));}}]});
+const trackingBundle = await build({entryPoints:['src/app/api/orders/[id]/tracking/route.js'],bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'tracking-fixtures',setup(builder){builder.onResolve({filter:/^(next\/server|drizzle-orm|@\/lib\/(db(?:\/schema)?|auth|order-access|delhivery|sync-courier-order))$/},({path:name})=>({path:name,namespace:'fixture'}));builder.onLoad({filter:/.*/,namespace:'fixture'},({path:name})=>({contents:trackingMocks[name],loader:'js'}));}}]});
 const trackingModule={exports:{}};
 new Function('require','module','exports',trackingBundle.outputFiles[0].text)(createRequire(import.meta.url),trackingModule,trackingModule.exports);
 test('guest tracking requires the private code and uses the recorded Delhivery AWB', async () => {

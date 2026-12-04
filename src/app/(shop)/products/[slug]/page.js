@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useDispatch, useSelector } from 'react-redux';
-import { addItem } from '@/lib/store/cartSlice';
+import { addItem, selectCartItems } from '@/lib/store/cartSlice';
 import { trackContact, trackViewContent, trackAddToCart as trackPixelAddToCart } from '@/lib/metaPixel';
 import { trackViewItem, trackAddToCart as trackGAAddToCart, trackContact as trackGAContact } from '@/lib/ga';
 import {
@@ -61,6 +61,9 @@ function ProductDetailContent() {
   const dispatch = useDispatch();
   const toast = useToast();
   const user = useSelector(selectUser);
+  const cartItems = useSelector(selectCartItems);
+  const cartReady = useSelector((state) => Boolean(state.cart._persist?.rehydrated));
+  const buyingNow = useRef(false);
 
   const [product, setProduct] = useState(null);
   const isWishlisted = useSelector((state) =>
@@ -336,7 +339,14 @@ function handleAddToCart() {
   }
 
 function handleBuyNow() {
-    if (!product || isOutOfStock) return;
+    if (!product || isOutOfStock || !cartReady || buyingNow.current) return;
+    buyingNow.current = true;
+    setTimeout(() => { buyingNow.current = false; }, 1000);
+    if (cartItems.some((item) => item.productId === product.id)) {
+      toast.info('This product is already in your cart. Review its quantity and add-ons there.');
+      router.push('/cart');
+      return;
+    }
     dispatch(
       addItem({
         productId: product.id,
@@ -352,7 +362,7 @@ function handleBuyNow() {
     );
     trackPixelAddToCart(product, quantity);
     trackGAAddToCart(product, quantity);
-    router.push('/checkout');
+    router.push('/cart');
   }
 
   useEffect(() => {
@@ -763,7 +773,8 @@ function handleBuyNow() {
             {!isOutOfStock && (
               <button
                 onClick={handleBuyNow}
-                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 text-[11px] sm:text-[12px] font-semibold rounded-md transition-all shadow-xs bg-brand-600 text-white hover:bg-brand-700 active:scale-[0.99]"
+                disabled={!cartReady}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2 text-[11px] sm:text-[12px] font-semibold rounded-md transition-all shadow-xs bg-brand-600 text-white hover:bg-brand-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>Buy Now</span>

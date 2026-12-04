@@ -1,11 +1,11 @@
 const transitions = { pending: ['confirmed', 'cancelled'], confirmed: ['packed', 'shipped', 'cancelled'], packed: ['shipped'], shipped: ['delivered'], delivered: [], cancelled: [] };
 export function canTransitionOrder(from, to) { return from === to || Boolean(transitions[from]?.includes(to)); }
-export function courierOrderStatus(courierStatus, currentStatus) {
-  if (!['packed', 'shipped'].includes(currentStatus)) return null;
+export function courierOrderStatus(courierStatus, currentStatus, statusType) {
+  if (!['confirmed', 'packed', 'shipped'].includes(currentStatus) || String(statusType || '').toUpperCase() === 'RT') return null;
   const status = String(courierStatus || '').trim().toUpperCase();
   // Undelivered, RTO delivered, and cancellation scans require staff review.
   if (['DELIVERED', 'DL'].includes(status)) return 'delivered';
-  if (currentStatus === 'packed' && ['IN TRANSIT', 'DISPATCHED', 'OUT FOR DELIVERY'].includes(status)) return 'shipped';
+  if (['confirmed', 'packed'].includes(currentStatus) && ['IN TRANSIT', 'IN-TRANSIT', 'DISPATCHED', 'OUT FOR DELIVERY'].includes(status)) return 'shipped';
   return null;
 }
 export function exchangeEligibility(order, now = Date.now()) {

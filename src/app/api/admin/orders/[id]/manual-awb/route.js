@@ -11,10 +11,8 @@ export async function POST(request, { params }) {
     const body = await request.json();
 
     const awbNumber = (body.awbNumber || '').toString().trim();
-    const courierProvider = 'delhivery';
-    if (body.courierProvider && String(body.courierProvider).toLowerCase() !== courierProvider) {
-      return NextResponse.json({ error: 'Only Delhivery tracking is supported' }, { status: 400 });
-    }
+    const courierProvider = String(body.courierProvider === undefined ? 'delhivery' : body.courierProvider).trim();
+    if (!/^[a-zA-Z0-9 .&-]{2,50}$/.test(courierProvider)) return NextResponse.json({ error: 'Enter a valid courier name' }, { status: 400 });
 
     if (!awbNumber || awbNumber.length > 100 || !/^[a-zA-Z0-9-]+$/.test(awbNumber)) {
       return NextResponse.json({ error: 'Tracking / AWB Number is required' }, { status: 400 });
@@ -29,6 +27,7 @@ export async function POST(request, { params }) {
 
     if (!['confirmed', 'packed', 'shipped'].includes(order.status) || (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid')) return NextResponse.json({ error: 'Confirm the order and collect online payment before adding a shipment.' }, { status: 409 });
     if (order.awbNumber && order.awbNumber !== awbNumber) return NextResponse.json({ error: 'A shipment already exists. Contact support before replacing it.' }, { status: 409 });
+    if (order.awbNumber && order.courierProvider && order.courierProvider.toLowerCase() !== courierProvider.toLowerCase()) return NextResponse.json({ error: 'The courier cannot be changed for an existing shipment.' }, { status: 409 });
     if (order.status === 'cancelled') {
       return NextResponse.json({ error: 'Cannot add tracking number to a cancelled order' }, { status: 400 });
     }

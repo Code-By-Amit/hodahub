@@ -317,6 +317,7 @@ export async function trackDelhiveryShipment(awbNumber, forceStaging = false) {
       headers: {
         Authorization: `Token ${token}`,
       },
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!res.ok) {
@@ -340,6 +341,8 @@ export async function trackDelhiveryShipment(awbNumber, forceStaging = false) {
 
     return {
       status: pkg.Status?.Status || null,
+      statusType: pkg.Status?.StatusType || null,
+      expectedDeliveryDate: pkg.ExpectedDeliveryDate || pkg.PromisedDeliveryDate || null,
       courierProvider: 'Delhivery',
       awbNumber,
       environment: env,

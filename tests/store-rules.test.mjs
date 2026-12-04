@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareBrandOrder } from '../src/lib/brand-order.js';
 import { validatePriceRange } from '../src/lib/catalog-filters.js';
-import { canTransitionOrder, exchangeEligibility } from '../src/lib/order-rules.js';
+import { canTransitionOrder, courierOrderStatus, exchangeEligibility } from '../src/lib/order-rules.js';
 import { brandSchema } from '../src/lib/validations.js';
 import cartReducer, { addItem, refreshCartPrices, selectCartSubtotal } from '../src/lib/store/cartSlice.js';
 
@@ -20,6 +20,14 @@ test('fulfillment never regresses completed or cancelled orders', () => {
   assert.equal(canTransitionOrder('delivered', 'shipped'), false);
   assert.equal(canTransitionOrder('pending', 'delivered'), false);
   assert.equal(canTransitionOrder('confirmed', 'packed'), true);
+});
+test('forward Delhivery scans advance confirmed orders but return scans do not', () => {
+  assert.equal(courierOrderStatus('Manifested', 'confirmed', 'UD'), null);
+  assert.equal(courierOrderStatus('In Transit', 'confirmed', 'UD'), 'shipped');
+  assert.equal(courierOrderStatus('Out for Delivery', 'confirmed', 'UD'), 'shipped');
+  assert.equal(courierOrderStatus('Delivered', 'shipped', 'UD'), 'delivered');
+  assert.equal(courierOrderStatus('Delivered', 'shipped', 'RT'), null);
+  assert.equal(courierOrderStatus('Delivered', 'cancelled', 'UD'), null);
 });
 test('exchange eligibility uses actual delivery time and prevents repeat requests', () => {
   const now = Date.UTC(2026, 10, 14, 12);

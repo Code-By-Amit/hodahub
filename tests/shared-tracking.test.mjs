@@ -20,18 +20,30 @@ test('tracking tokens are order-specific and do not grant full order access', ()
   assert.equal(canAccessOrder(null, {userId:null,accessCode:secret}, secret), true);
 });
 
+
 const mocks = {
   'next/server': 'export const NextResponse={json:(body,init)=>Response.json(body,init)};',
-  'drizzle-orm': 'export const eq=(...args)=>args;',
-  '@/lib/db/schema': 'export const orders={id:"id",accessCode:"accessCode",status:"status",awbNumber:"awbNumber",courierStatus:"courierStatus"};',
-  '@/lib/db': 'export const db={select:()=>({from(){return this},where(){return this},limit:async()=>[globalThis.__sharedTrackingOrder]})};',
+  'drizzle-orm': 'export const eq=(...args)=>args;export const asc=(x)=>x;',
+  '@/lib/db/schema': 'export const orders={id:"id",accessCode:"accessCode",status:"status",awbNumber:"awbNumber",courierStatus:"courierStatus"};export const shipmentTrackingEvents={status:"status",eventTimestamp:"time",orderId:"orderId"};',
+  '@/lib/db': 'export const db={select:()=>({from(){return this},where(){return this},limit:async()=>[globalThis.__sharedTrackingOrder],orderBy:async()=>[]})};',
   '@/lib/delhivery': 'export const trackDelhiveryShipment=async (awb)=>{globalThis.__sharedTrackedAwb=awb;return {status:"In Transit",events:[{status:"Moving",location:"Delhi",eventTimestamp:"2026-01-01T00:00:00Z",remark:"private remark"}]}};',
   '@/lib/rateLimit': 'export const checkRateLimit=async()=>({success:true});export const getClientIP=()=>"fixture";',
+  '@/lib/sync-courier-order': 'export const syncCourierOrder=async (order)=>order.status;',
 };
-const compiled=await build({entryPoints:['src/app/api/tracking/[id]/route.js'],bundle:true,write:false,platform:'node',format:'cjs',packages:'external',alias:{'@':path.resolve('src')},plugins:[{name:'shared-tracking-fixtures',setup(b){b.onResolve({filter:/^(next\/server|drizzle-orm|@\/lib\/(db(?:\/schema)?|delhivery|rateLimit))$/},({path:name})=>({path:name,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},({path:name})=>({contents:mocks[name],loader:'js'}));}}]});
+const compiled=await build({entryPoints:['src/app/api/tracking/[id]/route.js'],bundle:true,write:false,platform:'node',format:'cjs',packages:'external',alias:{'@':path.resolve('src')},plugins:[{name:'shared-tracking-fixtures',setup(b){b.onResolve({filter:/^(next\/server|drizzle-orm|@\/lib\/(db(?:\/schema)?|delhivery|rateLimit|sync-courier-order))$/},({path:name})=>({path:name,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},({path:name})=>({contents:mocks[name],loader:'js'}));}}]});
 const loaded={exports:{}};
 new Function('require','module','exports',compiled.outputFiles[0].text)(createRequire(import.meta.url),loaded,loaded.exports);
 const request=(code)=>new Request(`http://localhost/api/tracking/${orderId}?accessCode=${code}`);
+test('other couriers use manual status without calling Delhivery', async () => {
+  globalThis.__sharedTrackingOrder={id:orderId,accessCode:secret,status:'shipped',awbNumber:'12345678',courierProvider:'Blue Dart'};
+  globalThis.__sharedTrackedAwb=null;
+  const result=await loaded.exports.GET(request(token),{params:Promise.resolve({id:orderId})});
+  const data=await result.json();
+  assert.equal(result.status,200);
+  assert.equal(data.manual,true);
+  assert.equal(data.courierProvider,'Blue Dart');
+  assert.equal(globalThis.__sharedTrackedAwb,null);
+});
 test('shared tracking accepts guest and registered links and returns only shipment details', async () => {
   for (const userId of [null,'registered-user']) {
     globalThis.__sharedTrackingOrder={id:orderId,userId,accessCode:secret,status:'confirmed',awbNumber:'12345678',courierStatus:null,guestEmail:'secret@example.com',shippingAddress:{line1:'private'}};
@@ -49,6 +61,15 @@ test('shared tracking accepts guest and registered links and returns only shipme
     assert.equal(data.shippingAddress,undefined);
     assert.equal(data.accessCode,undefined);
   }
+});
+test('tracking shows only the outstanding COD amount, subtracting collected advance', async () => {
+  globalThis.__sharedTrackingOrder={id:orderId,accessCode:secret,status:'confirmed',awbNumber:'12345678',courierProvider:'delhivery',paymentMethod:'cod',paymentStatus:'pending',totalAmount:'1000',codAdvanceAmount:'100',codAdvancePaidAt:new Date()};
+  const context={params:Promise.resolve({id:orderId})};
+  const result=await loaded.exports.GET(request(token),context);
+  assert.equal((await result.json()).codDue,900);
+  globalThis.__sharedTrackingOrder.paymentStatus='paid';
+  const paid=await loaded.exports.GET(request(token),context);
+  assert.equal((await paid.json()).codDue,null);
 });
 
 const adminMocks = {
