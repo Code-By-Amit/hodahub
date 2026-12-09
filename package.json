@@ -18,6 +18,7 @@
     "db:migrate-happy-customers": "node src/lib/db/migrate-happy-customers.js",
     "db:migrate-indexes": "node src/lib/db/migrate-performance-indexes.js",
     "db:migrate-hardening": "node scripts/migrate-hardening.mjs",
+    "db:migrate-tracker-showcase": "node scripts/migrate-tracker-showcase.mjs",
     "check:production": "node scripts/check-production.mjs",
     "test:database": "node scripts/test-database-lifecycle.mjs",
     "test:browser": "node tests/browser/run.cjs"

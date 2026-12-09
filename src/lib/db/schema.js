@@ -475,4 +475,21 @@ export const msg91UsedTokens = pgTable(
   ]
 );
 
+// --- Tracker Page Product Showcase Settings ---
+export const trackerShowcaseSettings = pgTable('tracker_showcase_settings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  isEnabled: boolean('is_enabled').default(true).notNull(),
+  mode: varchar('mode', { length: 20 }).default('hybrid').notNull(),
+  autoStrategy: varchar('auto_strategy', { length: 30 }).default('smart_mix').notNull(),
+  badgeText: varchar('badge_text', { length: 120 }).default('WHILE YOU WAIT FOR YOUR PARCEL').notNull(),
+  heading: varchar('heading', { length: 255 }).default('Upgrade Your Wrist Game Before Delivery').notNull(),
+  subheading: varchar('subheading', { length: 500 }).default('Explore trending timepieces & bestsellers picked for our shoppers — tap any piece to view details.').notNull(),
+  ctaLabel: varchar('cta_label', { length: 80 }).default('Explore Store').notNull(),
+  ctaUrl: varchar('cta_url', { length: 255 }).default('/products').notNull(),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  maxItems: integer('max_items').default(8).notNull(),
+  manualProductIds: jsonb('manual_product_ids').default([]).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 

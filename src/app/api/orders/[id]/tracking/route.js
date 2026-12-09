@@ -100,6 +100,7 @@ export async function GET(request, { params }) {
       awbNumber: order.awbNumber,
       courierStatus: trackingInfo.status || (trackingInfo.unavailable ? null : order.courierStatus) || 'Tracking unavailable',
       statusType: trackingInfo.statusType || null,
+      statusInstructions: trackingInfo.statusInstructions || null,
       expectedDeliveryDate: trackingInfo.expectedDeliveryDate || null,
       unavailable: Boolean(trackingInfo.unavailable),
       events: cachedEvents.length > 0 ? cachedEvents : trackingInfo.events || [],

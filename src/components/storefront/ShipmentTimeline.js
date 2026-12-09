@@ -16,7 +16,7 @@ export default function ShipmentTimeline({ tracking, orderStatus }) {
   const events = Array.isArray(tracking?.events) ? tracking.events : [];
   const explicitStatus = tracking?.courierStatus || '';
   const exception = String(tracking?.statusType || '').toUpperCase() === 'RT' || /return|rto|undelivered|cancel|fail/i.test(explicitStatus);
-  let current = exception ? 0 : Math.max(0, statusStage(explicitStatus));
+  let current = exception ? 0 : Math.max(0, statusStage(explicitStatus), statusStage(tracking?.statusInstructions));
   if (!exception) for (const event of events) current = Math.max(current, statusStage(event.status));
   if (tracking?.manual || !explicitStatus) {
     if (orderStatus === 'shipped') current = Math.max(current, 2);

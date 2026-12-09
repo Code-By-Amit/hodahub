@@ -356,4 +356,84 @@ export const brandDetailQuerySchema = z.object({
   limit: z.string().optional(),
 });
 
+// --- Manual / WhatsApp Admin Order Creation ---
+export const manualAdminOrderItemSchema = z.object({
+  productId: z.string().uuid('Invalid product ID').optional().nullable(),
+  productName: z.string().trim().min(1, 'Product name is required').max(500),
+  productImage: z.string().url().optional().nullable().or(z.literal('')),
+  quantity: z.coerce.number().int().positive('Quantity must be at least 1').max(500),
+  priceAtPurchase: z.coerce.number().min(0, 'Unit price cannot be negative'),
+});
+
+export const manualAdminOrderSchema = z
+  .object({
+    orderSource: z.enum(['whatsapp', 'instagram', 'phone', 'manual']).default('whatsapp'),
+    customerName: z.string().trim().min(1, 'Customer name is required').max(255),
+    customerPhone: z
+      .string()
+      .trim()
+      .refine((val) => /^(?:\+?91|0)?[6-9][0-9]{9}$/.test(val.replace(/[\s-]/g, '')), {
+        message: 'Enter a valid 10-digit Indian mobile number',
+      }),
+    customerEmail: z.string().trim().email('Invalid email address').optional().nullable().or(z.literal('')),
+    shippingAddress: z.object({
+      line1: z.string().trim().min(1, 'Address line 1 is required').max(500),
+      line2: z.string().trim().max(500).optional().nullable().or(z.literal('')),
+      city: z.string().trim().min(1, 'City is required').max(100),
+      state: z.string().trim().min(1, 'State is required').max(100),
+      pincode: z.string().trim().regex(/^\d{6}$/, 'Pincode must be a 6-digit number'),
+    }),
+    items: z.array(manualAdminOrderItemSchema).min(1, 'Add at least one item').max(50),
+    shippingCharge: z.coerce.number().min(0, 'Shipping fee cannot be negative').default(0),
+    discountAmount: z.coerce.number().min(0, 'Discount cannot be negative').default(0),
+    paymentType: z.enum(['cod', 'prepaid_paid', 'prepaid_pending']).default('cod'),
+    codAdvanceAmount: z.coerce.number().min(0).default(0),
+    paymentRef: z.string().trim().max(255).optional().nullable().or(z.literal('')),
+    initialStatus: z.enum(['pending', 'confirmed', 'packed', 'shipped']).default('confirmed'),
+    courierProvider: z.string().trim().max(50).optional().nullable().or(z.literal('')),
+    awbNumber: z
+      .string()
+      .trim()
+      .max(100)
+      .refine((val) => !val || /^[a-zA-Z0-9-]+$/.test(val), {
+        message: 'AWB must contain only letters, numbers, or hyphens',
+      })
+      .optional()
+      .nullable()
+      .or(z.literal('')),
+    deductStock: z.boolean().default(true),
+    notes: z.string().trim().max(1000).optional().nullable().or(z.literal('')),
+  })
+  .refine(
+    (data) => data.initialStatus !== 'shipped' || Boolean(data.awbNumber && data.awbNumber.trim()),
+    {
+      path: ['awbNumber'],
+      message: 'AWB number is required if initial status is Shipped',
+    }
+  );
+
+// --- Tracker Page Product Showcase Settings ---
+export const trackerShowcaseSchema = z.object({
+  isEnabled: z.boolean().default(true),
+  mode: z.enum(['auto', 'manual', 'hybrid']).default('hybrid'),
+  autoStrategy: z.enum(['smart_mix', 'best_sellers', 'most_ordered', 'latest', 'random_top']).default('smart_mix'),
+  badgeText: z.string().trim().min(1, 'Badge text is required').max(120),
+  heading: z.string().trim().min(1, 'Heading is required').max(255),
+  subheading: z.string().trim().max(500).optional().default(''),
+  ctaLabel: z.string().trim().max(80).optional().default('Visit Full Store'),
+  ctaUrl: z
+    .string()
+    .trim()
+    .max(255)
+    .refine((val) => !val || val.startsWith('/') || val.startsWith('https://'), {
+      message: 'CTA URL must start with / or https://',
+    })
+    .optional()
+    .default('/products'),
+  categoryId: z.string().uuid('Invalid category ID').optional().nullable().or(z.literal('')),
+  maxItems: z.coerce.number().int().min(2).max(20).default(8),
+  manualProductIds: z.array(z.string().uuid('Invalid product ID')).max(24).default([]),
+});
+
+
 

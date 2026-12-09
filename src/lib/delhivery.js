@@ -313,10 +313,11 @@ export async function trackDelhiveryShipment(awbNumber, forceStaging = false) {
   }
 
   try {
-    const res = await fetch(`${baseUrl}/api/v1/packages/json/?waybill=${awbNumber}`, {
+    const res = await fetch(`${baseUrl}/api/v1/packages/json/?waybill=${encodeURIComponent(awbNumber)}`, {
       headers: {
         Authorization: `Token ${token}`,
       },
+      cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     });
 
@@ -328,12 +329,12 @@ export async function trackDelhiveryShipment(awbNumber, forceStaging = false) {
     const pkg = data?.ShipmentData?.[0]?.Shipment;
 
     if (!pkg) {
-      return { status: null, events: [], environment: env, unavailable: true };
+      return { status: null, events: [], environment: env, unavailable: true, notFound: true };
     }
 
     const scans = pkg.Scans || [];
     const events = scans.map((s) => ({
-      status: s.ScanDetail?.Instructions || s.ScanDetail?.ScanType || 'Scan Event',
+      status: s.ScanDetail?.Instructions || s.ScanDetail?.Scan || s.ScanDetail?.ScanType || 'Scan Event',
       location: s.ScanDetail?.ScannedLocation || '',
       remark: s.ScanDetail?.Comment || '',
       eventTimestamp: s.ScanDetail?.ScanDateTime || new Date().toISOString(),
@@ -342,6 +343,7 @@ export async function trackDelhiveryShipment(awbNumber, forceStaging = false) {
     return {
       status: pkg.Status?.Status || null,
       statusType: pkg.Status?.StatusType || null,
+      statusInstructions: pkg.Status?.Instructions || null,
       expectedDeliveryDate: pkg.ExpectedDeliveryDate || pkg.PromisedDeliveryDate || null,
       courierProvider: 'Delhivery',
       awbNumber,

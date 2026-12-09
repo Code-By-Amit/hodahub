@@ -39,7 +39,8 @@ export async function POST(request, { params }) {
         } else if (action === 'update_payment_status' && paymentStatus) {
           if (paymentStatus === order.paymentStatus) return order;
           if (paymentStatus === 'refunded' || ['paid', 'refunded'].includes(order.paymentStatus)) throw new Error('Settled payments cannot be changed manually. Reconcile the actual provider settlement first.');
-          if (paymentStatus === 'paid' && (order.paymentMethod !== 'cod' || order.status !== 'delivered')) throw new Error('Only delivered COD collections can be marked paid manually. Online payments are confirmed by the payment provider.');
+          const isManualOrder = Boolean(order.shippingAddress?.isManual);
+          if (paymentStatus === 'paid' && !isManualOrder && (order.paymentMethod !== 'cod' || order.status !== 'delivered')) throw new Error('Only delivered COD collections can be marked paid manually. Online payments are confirmed by the payment provider.');
           patch = { paymentStatus };
           description = 'Payment status updated to ' + paymentStatus + '.';
         } else if (action === 'reject_cancel') {

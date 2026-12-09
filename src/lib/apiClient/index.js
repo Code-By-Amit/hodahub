@@ -19,3 +19,4 @@ export { uploadApi } from './upload.api';
 export { contactApi } from './contact.api';
 export { pincodeApi } from './pincode.api';
 export { analyticsApi } from './analytics.api';
+export { trackerApi } from './tracker.api';

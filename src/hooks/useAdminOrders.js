@@ -4,15 +4,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/Toast';
 import { ordersApi } from '@/lib/apiClient/orders.api';
 
-export function useAdminOrders({ page = 1, limit = 20, status = '' } = {}) {
+export function useAdminOrders({ page = 1, limit = 20, status = '', source = '', search = '' } = {}) {
   const queryClient = useQueryClient();
   const toast = useToast();
 
-  const queryKey = ['admin', 'orders', { page, limit, status }];
+  const queryKey = ['admin', 'orders', { page, limit, status, source, search }];
 
   const query = useQuery({
     queryKey,
-    queryFn: () => ordersApi.getAdmin({ page, limit, status }),
+    queryFn: () => ordersApi.getAdmin({ page, limit, status, source, search }),
     staleTime: 60 * 1000, // 1 minute fresh cache for orders
     gcTime: 10 * 60 * 1000,
     placeholderData: (previousData) => previousData,

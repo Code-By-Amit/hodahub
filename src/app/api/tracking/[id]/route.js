@@ -34,6 +34,7 @@ export async function GET(request, { params }) {
       codDue,
       courierStatus: tracking.status || (tracking.unavailable ? null : order.courierStatus) || null,
       statusType: tracking.statusType || null,
+      statusInstructions: tracking.statusInstructions || null,
       expectedDeliveryDate: tracking.expectedDeliveryDate || null,
       unavailable: Boolean(tracking.unavailable),
       events: (tracking.events || []).map(({ status, location, eventTimestamp }) => ({ status, location, eventTimestamp })),

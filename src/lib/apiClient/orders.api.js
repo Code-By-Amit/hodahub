@@ -21,6 +21,8 @@ export const ordersApi = {
     return api.get(`/api/orders/${id}/tracking${qs ? `?${qs}` : ''}`, opts);
   },
 
+  trackByAwb: (awb, opts) => api.get(`/api/tracking/awb?awb=${encodeURIComponent(awb)}`, opts),
+
   // Admin endpoints
   getAdmin: (params, opts) => {
     const qs = toQueryString(params);
@@ -28,6 +30,8 @@ export const ordersApi = {
   },
 
   getAdminById: (id, opts) => api.get(`/api/admin/orders/${id}`, opts),
+
+  createManual: (data, opts) => api.post('/api/admin/orders', data, opts),
 
   takeAction: (id, data, opts) => api.post(`/api/admin/orders/${id}/action`, data, opts),
 

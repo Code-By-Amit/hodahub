@@ -24,6 +24,7 @@ import {
   Store,
   ChevronRight,
   Smile,
+  Sparkles,
   Image as ImageIcon,
 } from 'lucide-react';
 
@@ -38,6 +39,7 @@ const navItems = [
   { label: 'Coupons', href: '/admin/coupons', icon: Tag },
   { label: 'Reviews', href: '/admin/reviews', icon: Star },
   { label: 'Orders', href: '/admin/orders', icon: ShoppingBag },
+  { label: 'Tracking Page', href: '/admin/tracking-page', icon: Sparkles },
   { label: 'Users', href: '/admin/users', icon: Users },
   { label: 'Settings', href: '/admin/settings', icon: Settings },
 ];
