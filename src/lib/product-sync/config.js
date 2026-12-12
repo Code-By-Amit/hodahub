@@ -28,7 +28,6 @@ export function syncConfig() {
   const warning = setting('PRODUCT_SYNC_WARN_MB', 350, 1, stop - 1);
   const reserve = setting('PRODUCT_SYNC_RESERVE_MB', 8, 1, stop - 1);
   return {
-    authorized: process.env.PRODUCT_SYNC_AUTHORIZED === 'true',
     direct: process.env.PRODUCT_SYNC_ALLOW_EMBED === 'true',
     copy: process.env.PRODUCT_SYNC_ALLOW_COPY === 'true',
     fallbackCategory: process.env.PRODUCT_SYNC_FALLBACK_CATEGORY || '',

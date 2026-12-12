@@ -21,13 +21,6 @@ export async function ensureSchema() {
   if (!row.ready) throw new SyncError('Apply the product synchronization database migration first.', 503);
 }
 
-function assertAuthorized(config, dryRun) {
-  if (!config.authorized) throw new SyncError('Product synchronization is disabled. Confirm supplier catalog permission and enable it on the server.', 503);
-  if (!dryRun && !config.direct && !config.copy) {
-    throw new SyncError('Enable at least one authorized image delivery mode before importing products.', 503);
-  }
-}
-
 export async function startJob(user, action, input, config = syncConfig()) {
   await ensureSchema();
   return db.transaction(async (tx) => {
@@ -37,7 +30,9 @@ export async function startJob(user, action, input, config = syncConfig()) {
     const [previous] = input.jobId ? await rows(tx, sql`SELECT * FROM product_sync_jobs WHERE id = ${input.jobId}`) : [];
     if (action !== 'start' && !previous) throw new SyncError('Synchronization report not found.', 404);
     const dryRun = previous?.dry_run ?? input.dryRun;
-    assertAuthorized(config, dryRun);
+    if (!dryRun && !config.direct && !config.copy) {
+      throw new SyncError('Enable at least one authorized image delivery mode before importing products.', 503);
+    }
     const storage = await measureStorage(config, tx);
     if (action === 'resume') {
       if (!RESUMABLE.includes(previous.status)) throw new SyncError('This synchronization cannot be resumed.', 409);
@@ -117,7 +112,7 @@ export async function dashboard(page, config = syncConfig()) {
     await ensureSchema();
   } catch (error) {
     if (!(error instanceof SyncError)) throw error;
-    return { ready: false, authorized: config.authorized, storage, notice: error.message };
+    return { ready: false, authorized: true, storage, notice: error.message };
   }
   const [[active], [success], [total], history] = await Promise.all([
     rows(db, sql`SELECT * FROM product_sync_jobs WHERE status IN ${statusList}`),
@@ -135,7 +130,7 @@ export async function dashboard(page, config = syncConfig()) {
     `),
   ]);
   return {
-    ready: true, authorized: config.authorized, imageEnabled: config.direct || config.copy, storage, totalImported: total.total,
+    ready: true, authorized: true, imageEnabled: config.direct || config.copy, storage, totalImported: total.total,
     active: presentJob(active), lastSuccess: success?.finished_at ?? null,
     history: history.slice(0, listPageSize).map(presentJob), more: history.length > listPageSize,
   };

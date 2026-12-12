@@ -29,7 +29,7 @@ process.env.DATABASE_URL = 'postgresql://test:test@127.0.0.1:1/product_sync_test
 const { dashboard, report, reviewDuplicate, startJob, stopJob } = await import('../src/lib/product-sync/jobs.js');
 const { runProductSync } = await import('../src/lib/product-sync/runner.js');
 const admin = { id: '00000000-0000-4000-8000-000000000001', name: 'Test admin' };
-const config = { ...syncConfig(), authorized: true, direct: true, fallbackCategory: 'watches', batch: 10 };
+const config = { ...syncConfig(), direct: true, fallbackCategory: 'watches', batch: 10 };
 const start = { dryRun: false, sampleSize: 8, includeBoxes: true };
 const url = (slug) => `https://timeskeepers.in/product/${slug}/`;
 const shard = 'https://timeskeepers.in/wp-sitemap-posts-product-1.xml';
@@ -151,7 +151,11 @@ test('validates image bytes, reuses direct URLs and deduplicates Cloudinary uplo
 
 test('runs dry-run, import, repeat, new stock and price refresh against isolated PostgreSQL', async () => {
   const first = { alpha: product('alpha', 1, { name: 'Alpha stainless watch' }) };
-  const dry = await run('start', { ...start, dryRun: true }, catalog(first));
+  const dryOnly = { ...config, direct: false, copy: false };
+  assert.equal((await dashboard(1, dryOnly)).authorized, true);
+  assert.equal((await dashboard(1, dryOnly)).imageEnabled, false);
+  await assert.rejects(startJob(admin, 'start', start, dryOnly), /image delivery mode/);
+  const dry = await run('start', { ...start, dryRun: true }, catalog(first), dryOnly);
   assert.equal(dry.job.status, 'completed');
   assert.equal(dry.job.counts.planned, 1);
   assert.equal((await pg.query('SELECT count(*)::int AS n FROM products')).rows[0].n, 0);

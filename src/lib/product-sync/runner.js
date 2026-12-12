@@ -408,7 +408,6 @@ async function release(job, error) {
 
 export async function runProductSync(deps = {}) {
   const config = deps.config || syncConfig();
-  if (!config.authorized) return { state: 'disabled' };
   await ensureSchema();
   let job = await claim();
   if (!job) {

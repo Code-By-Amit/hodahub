@@ -9,7 +9,7 @@ process.on('SIGTERM', () => { stopping = true; });
 try {
   do {
     const { state } = await runProductSync();
-    if (process.argv.includes('--once') || state === 'disabled') break;
+    if (process.argv.includes('--once')) break;
     await wait(state === 'idle' ? 10_000 : 1500);
   } while (!stopping);
 } catch (error) {

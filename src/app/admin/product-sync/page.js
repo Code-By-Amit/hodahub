@@ -122,11 +122,11 @@ export default function ProductSyncPage() {
   });
 
   useEffect(() => {
-    if (!active || active.stopRequested || !data.authorized) return;
+    if (!active || active.stopRequested) return;
     if (active.leaseUntil && new Date(active.leaseUntil).getTime() > Date.now()) return;
     if (new Date(active.runAfter).getTime() > Date.now()) return;
     api.post(endpoint, { action: 'continue' }).catch(() => {});
-  }, [active, data?.authorized, dashboard.dataUpdatedAt, data]);
+  }, [active, dashboard.dataUpdatedAt]);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['product-sync'] });
@@ -153,7 +153,7 @@ export default function ProductSyncPage() {
     onError: (error) => toast.error(error.message),
   });
   const storage = data?.storage;
-  const ready = data?.ready && data.authorized && storage?.state && storage.state !== 'stop';
+  const ready = data?.ready && storage?.state && storage.state !== 'stop';
   const job = reportData?.job;
   const activeCounts = active?.counts || {};
   const percent = active?.totalKnown && activeCounts.discovered
@@ -180,13 +180,12 @@ export default function ProductSyncPage() {
       </div>
 
       {dashboard.isPending && <p className="text-sm text-warm-500" role="status">Loading synchronization report…</p>}
-      {(dashboard.error || data?.notice || data?.ready && !data.authorized || storage?.error || storage?.state === 'warning' || storage?.state === 'stop') && (
+      {(dashboard.error || data?.notice || storage?.error || storage?.state === 'warning' || storage?.state === 'stop') && (
         <div role="status" className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <div className="space-y-1">
             {dashboard.error && <p>{dashboard.error.message}</p>}
             {data?.notice && <p>{data.notice}</p>}
-            {data?.ready && !data.authorized && <p>Enable authorized catalog access in the server configuration to start a sync.</p>}
             {storage?.error && <p>{storage.error}</p>}
             {storage?.state === 'warning' && <p>Your database storage is getting full. You are approaching the free database storage limit.</p>}
             {storage?.state === 'stop' && <p>Storage is approaching the {mb(storage.stopBytes)} sync limit. Free up storage or upgrade the database before continuing.</p>}
