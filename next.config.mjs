@@ -9,6 +9,8 @@ const nextConfig = {
     loader: 'custom',
     loaderFile: './src/lib/image-loader.js',
     remotePatterns: [
+      { protocol: 'https', hostname: 'timeskeepers.in', pathname: '/wp-content/uploads/**', search: '' },
+      { protocol: 'https', hostname: 'cdn.cartpe.in', pathname: '/images/**', search: '' },
       {
         protocol: 'https',
         hostname: 'res.cloudinary.com',

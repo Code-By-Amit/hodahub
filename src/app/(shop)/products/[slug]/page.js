@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import Image from 'next/image';
+import ProductImage from '@/components/ui/ProductImage';
 import Link from 'next/link';
 import { useDispatch, useSelector } from 'react-redux';
 import { addItem, selectCartItems } from '@/lib/store/cartSlice';
@@ -478,7 +478,7 @@ function handleBuyNow() {
                 />
               ) : (
                 <>
-                  <Image
+                  <ProductImage
                     src={images[selectedImage]}
                     alt={product.name}
                     fill
@@ -562,7 +562,7 @@ function handleBuyNow() {
                         <Film className="w-4 h-4 text-white absolute" />
                       </div>
                     ) : (
-                      <Image src={img} alt="" fill className="object-cover" sizes="54px" />
+                      <ProductImage src={img} alt="" fill className="object-cover" sizes="54px" />
                     )}
                   </button>
                 );

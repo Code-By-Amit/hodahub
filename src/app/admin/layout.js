@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   Package,
+  RefreshCw,
   FolderTree,
   Layers,
   Tag,
@@ -33,6 +34,7 @@ const navItems = [
   { label: 'Banners', href: '/admin/banners', icon: ImageIcon },
   { label: 'Happy Customers', href: '/admin/happy-customers', icon: Smile },
   { label: 'Products', href: '/admin/products', icon: Package },
+  { label: 'Product Sync Report', href: '/admin/product-sync', icon: RefreshCw },
   { label: 'Categories', href: '/admin/categories', icon: FolderTree },
   { label: 'Brands', href: '/admin/brands', icon: Tag },
   { label: 'Add-ons', href: '/admin/addons', icon: Layers },

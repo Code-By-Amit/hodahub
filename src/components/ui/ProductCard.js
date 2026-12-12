@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import ProductImage from '@/components/ui/ProductImage';
 import { useDispatch, useSelector } from 'react-redux';
 import { addItem } from '@/lib/store/cartSlice';
 import {
@@ -104,7 +104,7 @@ export default function ProductCard({ product, variant = 'default' }) {
               {/* Image */}
               <div className="relative w-20 h-20 sm:w-24 sm:h-24 aspect-square bg-warm-50 overflow-hidden shrink-0 rounded-md border border-warm-100">
                 {mainImage ? (
-                  <Image
+                  <ProductImage
                     src={mainImage}
                     alt={name}
                     fill
@@ -184,7 +184,7 @@ export default function ProductCard({ product, variant = 'default' }) {
           {/* Image */}
           <div className="relative aspect-square sm:aspect-[6/5] bg-warm-50 overflow-hidden">
             {mainImage ? (
-              <Image
+              <ProductImage
                 src={mainImage}
                 alt={name}
                 fill
