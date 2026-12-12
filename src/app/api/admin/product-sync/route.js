@@ -11,7 +11,8 @@ export const maxDuration = 60;
 const jobId = z.uuid();
 const actions = z.discriminatedUnion('action', [
   z.object({ action: z.literal('start'), confirmed: z.literal(true), dryRun: z.boolean(),
-    sampleSize: z.number().int().min(5).max(10).default(8), includeBoxes: z.boolean().default(true) }),
+    sampleSize: z.number().int().min(5).max(10).default(8), includeBoxes: z.boolean().default(true),
+    useSupplierImages: z.boolean().optional() }),
   z.object({ action: z.literal('stop'), jobId }),
   z.object({ action: z.literal('resume'), jobId }),
   z.object({ action: z.literal('retry'), jobId }),

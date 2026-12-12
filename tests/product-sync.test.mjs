@@ -229,6 +229,21 @@ test('isolates transient failures, retries only eligible entries, and refuses mi
   assert.equal((await report(result.job.id, 1)).retryable, 0);
 });
 
+test('imports with admin-selected supplier images and preserves that choice for a retry', async () => {
+  const noServerImageMode = { ...config, direct: false, copy: false };
+  const items = { tidal: product('tidal', 553), alpine: product('alpine', 554) };
+  const first = await run('start', { ...start, useSupplierImages: true },
+    catalog(items, new Set(['alpine'])), noServerImageMode);
+  assert.equal(first.job.dryRun, false);
+  assert.equal(first.job.counts.imported, 1);
+  assert.equal(first.job.counts.externalImages, 1);
+  assert.equal(first.retryable, 1);
+  const retried = await run('retry', { jobId: first.job.id }, catalog(items), noServerImageMode);
+  assert.equal(retried.job.counts.imported, 1);
+  const [draft] = (await pg.query('SELECT images, is_active FROM products WHERE product_link = $1', [url('alpine')])).rows;
+  assert.deepEqual(draft, { images: [gallery.replace('fixture', 'alpine')], is_active: false });
+});
+
 test('warns at 350 MB, stops before 400 MB, and fails closed when measurement is unavailable', async () => {
   assert.equal(storageResult(349_999_999, config).state, 'normal');
   assert.equal(storageResult(350_000_000, config).state, 'warning');

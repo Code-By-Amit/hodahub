@@ -86,7 +86,7 @@ async function discover(job, config, read) {
     await patchJob(db, job, { phase: 'discovering' });
     const shards = parseSitemap(await read(SITEMAP, 'xml'), true);
     return boundedWrite(job, config, estimateBytes([shards]), async () => ({
-      phase: 'scanning', cursor: { shards, shard: 0, offset: 0 },
+      phase: 'scanning', cursor: { ...cursor, shards, shard: 0, offset: 0 },
     }));
   }
   await patchJob(db, job, { phase: 'scanning' });
@@ -103,7 +103,9 @@ async function discover(job, config, read) {
     `);
     const counters = addCounts(latest.counters, { discovered: added.length });
     const done = nextShard >= cursor.shards.length || job.dry_run && counters.discovered >= job.sample_size;
-    return { counters, cursor: done ? { done: true, preview: cursor.preview } : { ...cursor, shard: nextShard, offset: nextShard === cursor.shard ? offset : 0 } };
+    return { counters, cursor: done
+      ? { done: true, preview: cursor.preview, useSupplierImages: cursor.useSupplierImages }
+      : { ...cursor, shard: nextShard, offset: nextShard === cursor.shard ? offset : 0 } };
   });
 }
 
@@ -407,13 +409,14 @@ async function release(job, error) {
 }
 
 export async function runProductSync(deps = {}) {
-  const config = deps.config || syncConfig();
+  const settings = deps.config || syncConfig();
   await ensureSchema();
   let job = await claim();
   if (!job) {
-    await pruneHistory(config);
+    await pruneHistory(settings);
     return { state: 'idle' };
   }
+  const config = job.cursor.useSupplierImages === true ? { ...settings, direct: true } : settings;
   const deadline = Date.now() + (deps.sliceMs || SLICE_MS);
   const read = deps.read || supplierReader(config.delay, deadline);
   const claimed = job;

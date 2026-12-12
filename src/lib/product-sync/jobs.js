@@ -30,8 +30,9 @@ export async function startJob(user, action, input, config = syncConfig()) {
     const [previous] = input.jobId ? await rows(tx, sql`SELECT * FROM product_sync_jobs WHERE id = ${input.jobId}`) : [];
     if (action !== 'start' && !previous) throw new SyncError('Synchronization report not found.', 404);
     const dryRun = previous?.dry_run ?? input.dryRun;
-    if (!dryRun && !config.direct && !config.copy) {
-      throw new SyncError('Enable at least one authorized image delivery mode before importing products.', 503);
+    const useSupplierImages = !dryRun && (previous ? previous.cursor?.useSupplierImages : input.useSupplierImages) === true;
+    if (!dryRun && !useSupplierImages && !config.direct && !config.copy) {
+      throw new SyncError('Choose an image delivery mode before importing products.', 503);
     }
     const storage = await measureStorage(config, tx);
     if (action === 'resume') {
@@ -55,7 +56,10 @@ export async function startJob(user, action, input, config = syncConfig()) {
       if (!retry.length) throw new SyncError('This report has no eligible failed products.', 409);
     }
     if (!storageAllows(storage, estimateBytes(retry) + 8192)) throw new SyncError(storageStopMessage(config), 409);
-    const cursor = retry.length ? { done: true } : {};
+    const cursor = {
+      ...(retry.length ? { done: true } : {}),
+      ...(useSupplierImages ? { useSupplierImages: true } : {}),
+    };
     const [job] = await rows(tx, sql`
       INSERT INTO product_sync_jobs
         (admin_id, admin_name, dry_run, sample_size, include_boxes, cursor, counters, storage_before, storage_after)

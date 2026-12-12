@@ -6,11 +6,11 @@ HodaHub runs on Next.js and Supabase PostgreSQL. Product sync uses the existing 
 
 1. Confirm supplier permission for catalog synchronization and the permitted image delivery mode. The supplier publishes a WooCommerce sitemap and product HTML. A public WooCommerce Store API request returned HTTP 403 during inspection. The importer uses the sitemap and public HTML.
 2. Apply the migration with `npm run db:migrate-product-sync -- --apply`, with `DATABASE_URL` pointing at the intended database. The plain command previews the migration.
-3. The admin can run a dry run once the migration is applied. For live imports, set `PRODUCT_SYNC_ALLOW_EMBED=true` for direct images and/or `PRODUCT_SYNC_ALLOW_COPY=true` for licensed Cloudinary copies. Copying uses the existing Cloudinary configuration.
+3. An admin can confirm the use of supplier-hosted images when starting an import. For a server-wide image mode, set `PRODUCT_SYNC_ALLOW_EMBED=true` for direct images or `PRODUCT_SYNC_ALLOW_COPY=true` for licensed Cloudinary copies. Copying uses the existing Cloudinary configuration.
 4. Set `PRODUCT_SYNC_FALLBACK_CATEGORY` to the slug of an existing category for products without a published supplier category. The importer creates published categories and brands when no local match exists. If a product has no published category and no fallback is configured, the report shows a retryable error.
 5. Set the existing `CRON_SECRET` and `NEXT_PUBLIC_APP_URL` for scheduled and chained execution on Vercel. Use the canonical production HTTPS origin for the app URL so the worker does not need to follow a redirect. Admin write actions use the app's existing production Redis rate limiter, which requires a working `REDIS_URL`.
-6. In **Admin → Product Sync Report**, click **Sync Products**, keep **Dry run** checked, and confirm. Check the summary and any errors before authorizing a full import. Dry runs write compact reports and check real images, prices, and identities without inserting products, linking existing products, or uploading media.
-7. To import, clear **Dry run** and confirm. New watches are drafts with zero local stock. Check the selling price, category, stock, checkout settings, and box options before activating them.
+6. In **Admin → Product Sync Report**, click **Dry run**, then **Start dry run** to preview up to eight products. Review the projected drafts and possible duplicates.
+7. To import, click **Sync Products**, confirm the image permission if prompted, then click **Start import**. New watches are drafts with zero local stock. Check the selling price, category, stock, checkout settings, and box options before activating them.
 
 Defaults in [.env.example](../.env.example) include 100 products per batch, a 600 ms supplier request interval, and 30-day report retention. Worker execution yields earlier when a time slice ends. Confirm the plan limit in the Supabase dashboard before changing `PRODUCT_SYNC_QUOTA_MB`.
 

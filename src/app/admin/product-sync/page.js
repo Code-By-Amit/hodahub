@@ -72,11 +72,14 @@ function Pager({ page, more, setPage }) {
 
 function JobSummary({ job }) {
   const counts = job.counts;
-  const processMetrics = job.dryRun ? [...productMetrics, ['planned', 'Drafts planned'], ['plannedUploads', 'Uploads planned']] : productMetrics;
+  const processMetrics = productMetrics.map(([key, label]) =>
+    job.dryRun && key === 'imported' ? ['planned', 'Drafts planned'] : [key, label]);
+  const mediaMetrics = imageMetrics.map(([key, label]) =>
+    job.dryRun && key === 'uploadedImages' ? ['plannedUploads', 'Uploads planned'] : [key, label]);
   return (
     <>
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-        {[...processMetrics, ...imageMetrics].map(([key, label]) => <Metric key={key} label={label} value={counts[key] || 0} />)}
+        {[...processMetrics, ...mediaMetrics].map(([key, label]) => <Metric key={key} label={label} value={counts[key] || 0} />)}
         {creationMetrics.map(([key, label]) => <Metric key={key} label={`${label} ${job.dryRun ? 'planned' : 'created'}`} value={counts[key] || 0} />)}
       </dl>
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -96,7 +99,7 @@ export default function ProductSyncPage() {
   const [reportId, setReportId] = useState(null);
   const [reportPage, setReportPage] = useState(1);
   const [confirm, setConfirm] = useState(null);
-  const [dryRun, setDryRun] = useState(true);
+  const [useSupplierImages, setUseSupplierImages] = useState(false);
   const [includeBoxes, setIncludeBoxes] = useState(true);
   const [showSupplierProducts, setShowSupplierProducts] = useState(false);
   const [supplierPage, setSupplierPage] = useState(1);
@@ -142,7 +145,8 @@ export default function ProductSyncPage() {
         setReportPage(1);
         setReportId(result.id);
       }
-      toast.success(payload.action === 'stop' ? 'Stop requested.' : 'Product synchronization has started.');
+      toast.success(payload.action === 'stop' ? 'Stop requested.'
+        : payload.dryRun ? 'Dry run has started.' : 'Product synchronization has started.');
       refresh();
     },
     onError: (error) => { toast.error(error.message); refresh(); },
@@ -154,6 +158,9 @@ export default function ProductSyncPage() {
   });
   const storage = data?.storage;
   const ready = data?.ready && storage?.state && storage.state !== 'stop';
+  const previewing = confirm?.type === 'preview';
+  const starting = previewing || confirm?.type === 'start';
+  const needsImageSelection = !previewing && !data?.imageEnabled;
   const job = reportData?.job;
   const activeCounts = active?.counts || {};
   const percent = active?.totalKnown && activeCounts.discovered
@@ -172,8 +179,14 @@ export default function ProductSyncPage() {
           {active && <ActionButton size="md" variant="danger" disabled={active.stopRequested} onClick={() => setConfirm({ type: 'stop', id: active.id })}>
             {active.stopRequested ? 'Stopping…' : 'Stop Sync'}
           </ActionButton>}
+          <ActionButton size="md" disabled={!ready || Boolean(active)} onClick={() => setConfirm({ type: 'preview' })}>
+            Dry run
+          </ActionButton>
           <ActionButton size="md" variant="primary" icon={<RefreshCw className="h-4 w-4" />}
-            disabled={!ready || Boolean(active)} onClick={() => setConfirm({ type: 'start' })}>
+            disabled={!ready || Boolean(active)} onClick={() => {
+              setUseSupplierImages(false);
+              setConfirm({ type: 'start' });
+            }}>
             Sync Products
           </ActionButton>
         </div>
@@ -248,6 +261,7 @@ export default function ProductSyncPage() {
             </div>
           </div>
           {job.reason && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{job.reason}</p>}
+          {job.dryRun && <p className="mt-2 text-xs text-warm-600">This preview shows what the import would create. Use Sync Products to save product drafts.</p>}
           <JobSummary job={job} />
           {reportData.entries.length > 0 && (
             <div className="mt-4 border-t border-warm-200 pt-4">
@@ -286,7 +300,7 @@ export default function ProductSyncPage() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[780px] text-left text-xs">
                 <thead className="border-b border-warm-200 text-warm-600">
-                  <tr>{['Started', 'Admin', 'Status', 'Imported / updated / skipped / failed', 'Storage before → after', ''].map((label) =>
+                  <tr>{['Started', 'Admin', 'Status', 'Results', 'Storage before → after', ''].map((label) =>
                     <th key={label} scope="col" className="px-2 py-2 font-semibold">{label}</th>)}</tr>
                 </thead>
                 <tbody className="divide-y divide-warm-100">
@@ -298,7 +312,9 @@ export default function ProductSyncPage() {
                       </td>
                       <td className="px-2 py-2">{item.admin}</td>
                       <td className="px-2 py-2"><Status status={item.status} /> {item.dryRun && <span className="text-warm-500">Dry run</span>}</td>
-                      <td className="px-2 py-2 tabular-nums">{['imported', 'updated', 'skipped', 'failed'].map((key) => item.counts[key] || 0).join(' / ')}</td>
+                      <td className="px-2 py-2 tabular-nums">{item.dryRun
+                        ? `${item.counts.planned || 0} drafts planned · ${item.counts.failed || 0} failed`
+                        : `${item.counts.imported || 0} imported · ${item.counts.updated || 0} updated · ${item.counts.skipped || 0} skipped · ${item.counts.failed || 0} failed`}</td>
                       <td className="whitespace-nowrap px-2 py-2 tabular-nums">{mb(item.storageBefore)} → {mb(item.storageAfter)}</td>
                       <td className="px-2 py-2"><ActionButton size="xs" disabled={activeStatus(item.status)} onClick={() => selectReport(item.id)}>View report</ActionButton></td>
                     </tr>
@@ -344,25 +360,30 @@ export default function ProductSyncPage() {
         </section>
       )}
 
-      <Modal isOpen={confirm?.type === 'start'} onClose={() => !action.isPending && setConfirm(null)} title="Confirm Product Synchronization" size="md">
+      <Modal isOpen={starting} onClose={() => !action.isPending && setConfirm(null)}
+        title={previewing ? 'Preview Product Sync' : 'Confirm Product Synchronization'} size="md">
         <div className="space-y-3 text-sm text-warm-700">
-          <p>{confirmMessage}</p>
-          <p className="text-xs text-warm-600">Imports can create missing supplier categories, brands, and selected box options for new drafts.</p>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={dryRun} disabled={action.isPending || !data?.imageEnabled}
-            onChange={(event) => setDryRun(event.target.checked)} /> Dry run with up to eight products</label>
-          {!data?.imageEnabled && <p className="text-xs text-warm-600">Configure an authorized image delivery mode to enable catalog imports.</p>}
+          <p>{previewing ? 'Check up to eight supplier products and see which drafts and box options the import would create.' : confirmMessage}</p>
+          {!previewing && <p className="text-xs text-warm-600">New products are saved as drafts, together with any missing categories, brands, and selected box options.</p>}
+          {needsImageSelection && <label className="flex items-start gap-2 rounded-lg border border-warm-200 p-3 text-xs">
+            <input type="checkbox" checked={useSupplierImages} disabled={action.isPending}
+              onChange={(event) => setUseSupplierImages(event.target.checked)} />
+            <span>I have permission to use Timeskeepers-hosted images for this import.</span>
+          </label>}
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={includeBoxes} disabled={action.isPending}
             onChange={(event) => setIncludeBoxes(event.target.checked)} /> Include supplier box options</label>
           <div className="flex justify-end gap-2 pt-2">
             <ActionButton size="md" disabled={action.isPending} onClick={() => setConfirm(null)}>Cancel</ActionButton>
-            <ActionButton size="md" variant="primary" loading={action.isPending} disabled={!ready || Boolean(active)}
-              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: !data?.imageEnabled || dryRun, includeBoxes })}>
-              Confirm &amp; Sync
+            <ActionButton size="md" variant="primary" loading={action.isPending}
+              disabled={!ready || Boolean(active) || needsImageSelection && !useSupplierImages}
+              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: previewing, includeBoxes,
+                useSupplierImages: needsImageSelection && useSupplierImages })}>
+              {previewing ? 'Start dry run' : 'Start import'}
             </ActionButton>
           </div>
         </div>
       </Modal>
-      {confirm && confirm.type !== 'start' && <ConfirmModal isOpen
+      {confirm && !starting && <ConfirmModal isOpen
         onClose={() => setConfirm(null)} onConfirm={() => {
           if (!confirm) return;
           if (confirm.entryId) review.mutate({ entryId: confirm.entryId, productId: confirm.productId });
