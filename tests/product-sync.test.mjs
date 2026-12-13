@@ -304,6 +304,25 @@ test('imports with admin-selected supplier images and preserves that choice for 
   assert.deepEqual(draft, { images: [gallery.replace('fixture', 'alpine')], is_active: false });
 });
 
+test('preloads the next product while preserving ordered source matching and image writes', async () => {
+  const first = url('pipeline-first');
+  const second = url('pipeline-second');
+  let nextStarted = false;
+  const read = catalog({
+    'pipeline-first': product('pipeline-first', 9001),
+    'pipeline-second': product('pipeline-second', 9001),
+  });
+  const result = await run('start', start, async (address, kind) => {
+    if (address === first) await delay(30);
+    if (address === second) nextStarted = true;
+    if (address === gallery.replace('fixture', 'pipeline-first')) assert.equal(nextStarted, true);
+    return read(address, kind);
+  });
+  assert.equal(result.job.counts.imported, 1);
+  assert.equal(result.job.counts.skipped, 1);
+  assert.equal((await pg.query('SELECT count(*)::int AS n FROM products WHERE product_link = $1', [second])).rows[0].n, 0);
+});
+
 test('warns at 350 MB, stops before 400 MB, and fails closed when measurement is unavailable', async () => {
   assert.equal(storageResult(349_999_999, config).state, 'normal');
   assert.equal(storageResult(350_000_000, config).state, 'warning');

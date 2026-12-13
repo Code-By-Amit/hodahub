@@ -165,13 +165,23 @@ function planBoxLinks(product, productId, addons, prepared) {
   return [...links.values()];
 }
 
-async function prepare(entry, job, config, read, catalog, prepared) {
-  const product = parseProduct(await read(entry.url), entry.url);
+async function preloadProduct(entry, read) {
+  try {
+    const product = parseProduct(await read(entry.url), entry.url);
+    const sourceRows = await existingSource(product);
+    const candidates = sourceRows.length ? [] : await manualCandidates(product);
+    return { product, sourceRows, candidates };
+  } catch (error) {
+    return { error };
+  }
+}
+
+async function prepare(entry, job, config, preloaded, catalog, prepared) {
+  const { product, sourceRows, candidates } = preloaded;
   const snapshot = sourceSnapshot(product, job.include_boxes, config.direct);
   const hash = fingerprint(snapshot);
   const earlier = prepared.find((item) => item.product?.key === product.key || item.product?.canonical === product.canonical);
   if (earlier) return { entry, outcome: 'skipped', reason: 'Supplier item already appeared in this batch.' };
-  const sourceRows = await existingSource(product);
   const base = { entry, product, snapshot, hash };
   if (sourceRows.length > 1 || sourceRows.some((row) => row.source_key.startsWith('wc:') &&
     product.id && row.source_key !== product.key)) {
@@ -186,7 +196,6 @@ async function prepare(entry, job, config, read, catalog, prepared) {
     }
     return { ...base, outcome: 'updated', source, key };
   }
-  const candidates = await manualCandidates(product);
   const inBatch = prepared.filter(({ draft }) => draft).map(({ draft }) => ({
     id: draft.id, name: draft.name, brand: draft.brand, images: draft.images, specifications: draft.specs, productLink: draft.link,
   }));
@@ -360,25 +369,45 @@ async function processEntries(job, config, entries, read, deadline) {
   if (!storageAllows(storage, 100_000)) return boundedWrite(job, config, 100_000, async () => ({}));
   const prepared = [];
   let pause = null;
-  for (const entry of entries) {
+  let imagePhase = false;
+  let preloaded = null;
+  for (const [index, entry] of entries.entries()) {
     if (Date.now() + 3500 >= deadline) break;
     const [state] = await rows(db, sql`SELECT stop_requested FROM product_sync_jobs WHERE id = ${job.id} AND lease = ${job.lease}`);
     if (!state || state.stop_requested) break;
     try {
-      let item = await prepare(entry, job, config, read, catalog, prepared);
+      const current = await (preloaded || preloadProduct(entry, read));
+      preloaded = null;
+      if (current.error) throw current.error;
+      const next = entries[index + 1];
+      preloaded = next && Date.now() + 6500 < deadline ? preloadProduct(next, read) : null;
+      let item = await prepare(entry, job, config, current, catalog, prepared);
       if (item.draft) {
-        await patchJob(db, job, { phase: 'processing_images' });
+        if (!imagePhase) {
+          await patchJob(db, job, { phase: 'processing_images' });
+          imagePhase = true;
+        }
         item = await prepareImages(item, job, config, read, deadline, prepared);
       }
       prepared.push(item);
     } catch (error) {
-      if (!(error instanceof SyncError)) throw error;
+      if (!(error instanceof SyncError)) {
+        await preloaded;
+        throw error;
+      }
       if (error.retryAfter || error.message === 'Supplier returned HTTP 403.') {
         pause = error;
         break;
       }
       prepared.push(failure(entry, error.message));
     }
+  }
+  // Finish speculative reads before checkpointing so a supplier pause applies to the next slice.
+  const pending = await preloaded;
+  const pendingError = pending?.error;
+  if (pendingError?.retryAfter > (pause?.retryAfter || (pause ? 1 : 0)) ||
+    (!(pause?.retryAfter > 1) && pendingError?.message === 'Supplier returned HTTP 403.')) {
+    pause = pendingError;
   }
   if (prepared.length) {
     await patchJob(db, job, { phase: prepared.some(({ draft }) => draft) ? 'importing' : 'updating' });
