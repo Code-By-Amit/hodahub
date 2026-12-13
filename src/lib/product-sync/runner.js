@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
+import { parseCatalogPage, resolveTaggedBrand } from './catalog.js';
 import { ACTIVE, SOURCE, SyncError, estimateBytes, storageAllows, storageStopMessage, syncConfig } from './config.js';
 import { resolveImages } from './images.js';
 import { ensureSchema, pruneHistory, rows } from './jobs.js';
 import { fingerprint, matchManualProduct, normalize, sourceSnapshot } from './matching.js';
 import { measureStorage } from './storage.js';
-import { parseProduct, parseSitemap, productUrl, SITEMAP, supplierReader } from './supplier.js';
-import { planProductTaxonomy, writeProductTaxonomy } from './taxonomy.js';
+import { CATALOG_ARCHIVES, parseProduct, parseSitemap, productUrl, SITEMAP, supplierReader } from './supplier.js';
+import { catalogTaxonomy, planProductTaxonomy, writeProductTaxonomy } from './taxonomy.js';
 
 const LEASE_SECONDS = 70;
 const SLICE_MS = 43_000;
+const DEFAULT_STOCK = 10;
 const staging = (value) => JSON.stringify(value);
 
 function addCounts(current, added) {
@@ -19,11 +21,14 @@ function addCounts(current, added) {
   return counters;
 }
 
-async function claim() {
+async function claim(localWorker) {
   const [job] = await rows(db, sql`
     UPDATE product_sync_jobs SET lease = ${randomUUID()}, lease_until = now() + make_interval(secs => ${LEASE_SECONDS}),
       status = 'running', started_at = coalesce(started_at, now())
-    WHERE status IN ('pending','running') AND run_after <= now() AND (lease_until IS NULL OR lease_until <= now())
+    WHERE status IN ('pending','running') AND (lease_until IS NULL OR lease_until <= now())
+      AND CASE WHEN cursor->>'localOnly' = 'true' THEN ${localWorker}
+        AND coalesce((cursor->>'localRunAfter')::timestamptz, '-infinity'::timestamptz) <= now()
+      ELSE run_after <= now() END
     RETURNING *
   `);
   return job;
@@ -109,10 +114,104 @@ async function discover(job, config, read) {
   });
 }
 
+async function queueCatalogProducts(tx, jobId, urls) {
+  return rows(tx, sql`
+    INSERT INTO product_sync_entries (job_id, url)
+    SELECT ${jobId}, value FROM jsonb_array_elements_text(${staging(urls)}::jsonb)
+    ON CONFLICT (job_id, url) DO NOTHING RETURNING id
+  `);
+}
+
+async function stageExistingImports(job, config) {
+  const catalog = job.cursor.catalog || {};
+  return boundedWrite(job, config, 512_000, async (tx, latest) => {
+    const items = await rows(tx, sql`
+      SELECT s.source_key, s.url, p.id FROM product_sync_sources s JOIN products p ON p.id = s.product_id
+      WHERE s.source = ${SOURCE} AND s.origin = 'imported' AND s.source_key > ${catalog.after || ''}
+        AND (NOT (s.snapshot ? 'catalogPublished') OR s.snapshot ? 'catalogCategoryPending' OR p.brand_id IS NULL)
+      ORDER BY s.source_key LIMIT ${config.batch}
+    `);
+    const activated = items.length ? await rows(tx, sql`
+      UPDATE products p SET stock = CASE WHEN p.stock = 0 THEN ${DEFAULT_STOCK} ELSE p.stock END,
+        is_out_of_stock = false, is_active = true, show_on_home = false
+      FROM product_sync_sources s
+      WHERE p.id = s.product_id AND NOT p.is_active AND s.source = ${SOURCE} AND s.origin = 'imported'
+        AND NOT (s.snapshot ? 'catalogPublished')
+        AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${staging(items.map(({ source_key }) => source_key))}::jsonb))
+      RETURNING p.id
+    `) : [];
+    if (items.length) await tx.execute(sql`
+      UPDATE product_sync_sources s SET snapshot = s.snapshot || jsonb_build_object('catalogPublished', true)
+        || CASE WHEN s.product_id::text IN (SELECT value FROM jsonb_array_elements_text(${staging(activated.map(({ id }) => id))}::jsonb))
+          THEN '{"catalogCategoryPending":true}'::jsonb ELSE '{}'::jsonb END
+      WHERE s.source = ${SOURCE} AND s.origin = 'imported' AND NOT (s.snapshot ? 'catalogPublished')
+        AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${staging(items.map(({ source_key }) => source_key))}::jsonb))
+    `);
+    const added = await queueCatalogProducts(tx, job.id, items.map(({ url }) => url));
+    return {
+      phase: 'publishing_drafts',
+      counters: addCounts(latest.counters, { discovered: added.length, activated: activated.length }),
+      cursor: { ...latest.cursor, catalog: { ...catalog, seeded: items.length < config.batch, after: items.at(-1)?.source_key || catalog.after } },
+    };
+  });
+}
+
+async function readCatalogPage(read, url) {
+  try {
+    return parseCatalogPage(await read(url, 'catalog'), url);
+  } catch (error) {
+    if (!(error instanceof SyncError) || error.retryAfter) throw error;
+    throw new SyncError(`${error.message} Catalog page: ${url}`, error.status);
+  }
+}
+
+async function discoverCatalog(job, config, read, deadline) {
+  const catalog = job.cursor.catalog;
+  await patchJob(db, job, { phase: 'scanning_catalog' });
+  if (!catalog.brands) {
+    const shop = await readCatalogPage(read, CATALOG_ARCHIVES.at(-1));
+    return boundedWrite(job, config, estimateBytes(shop.brands), async (tx, latest) => ({
+      cursor: { ...latest.cursor, catalog: { ...catalog, brands: shop.brands } },
+    }));
+  }
+  const brands = new Map(catalog.brands);
+  const urls = new Set();
+  let archive = catalog.archive || 0;
+  let address = catalog.address || CATALOG_ARCHIVES[archive];
+  let pages = 0;
+  let failure;
+  while (address && pages < 6 && Date.now() + 6500 < deadline) {
+    try {
+      const page = await readCatalogPage(read, address);
+      for (const url of page.urls) urls.add(url);
+      for (const [slug, brand] of page.brands) brands.set(slug, brand);
+      pages += 1;
+      address = page.next || CATALOG_ARCHIVES[++archive];
+    } catch (error) {
+      failure = error;
+      break;
+    }
+  }
+  if (!pages) {
+    if (failure) throw failure;
+    throw new SyncError('Worker time slice ended.', 503, 1);
+  }
+  const next = { ...catalog, archive, address, brands: [...brands] };
+  const saved = await boundedWrite(job, config, estimateBytes([...urls, next.brands]), async (tx, latest) => {
+    const added = await queueCatalogProducts(tx, job.id, [...urls]);
+    return {
+      phase: 'scanning_catalog', counters: addCounts(latest.counters, { discovered: added.length, catalogPages: pages }),
+      cursor: { ...latest.cursor, catalog: next, done: !address },
+    };
+  });
+  if (failure && saved) throw failure;
+  return saved;
+}
+
 async function existingSource(product) {
   return rows(db, sql`
-    SELECT * FROM product_sync_sources WHERE source = ${SOURCE}
-    AND (source_key = ${product.key} OR url = ${product.canonical})
+    SELECT s.*, p.brand_id, p.category_id FROM product_sync_sources s LEFT JOIN products p ON p.id = s.product_id
+    WHERE source = ${SOURCE} AND (source_key = ${product.key} OR url = ${product.canonical})
     LIMIT 2
   `);
 }
@@ -165,9 +264,13 @@ function planBoxLinks(product, productId, addons, prepared) {
   return [...links.values()];
 }
 
-async function preloadProduct(entry, read) {
+async function preloadProduct(entry, read, job, catalog) {
   try {
-    const product = parseProduct(await read(entry.url), entry.url);
+    const parsed = parseProduct(await read(entry.url), entry.url);
+    const product = job.cursor.fullCatalog ? catalogTaxonomy(parsed, job.cursor.catalog?.brands || [], catalog.brands) : parsed;
+    if (job.cursor.fullCatalog && !product.brand) {
+      product.brand = await resolveTaggedBrand(product, read, catalog.cachedBrands, catalog.verifiedBrands);
+    }
     const sourceRows = await existingSource(product);
     const candidates = sourceRows.length ? [] : await manualCandidates(product);
     return { product, sourceRows, candidates };
@@ -191,10 +294,26 @@ async function prepare(entry, job, config, preloaded, catalog, prepared) {
   if (source) {
     if (!source.product_id) return { ...base, outcome: 'skipped', reason: 'Supplier item was excluded or its local product was deleted.' };
     const key = product.id ? product.key : source.source_key;
-    if (source.fingerprint === hash && source.url === product.canonical && source.source_key === key) {
+    const imported = job.cursor.fullCatalog && source.origin === 'imported';
+    const relinkCategory = imported && source.snapshot.catalogCategoryPending && product.categoryTerms.length > 0;
+    const missingBrand = imported && !source.brand_id && product.brand;
+    const taxonomy = relinkCategory || missingBrand ? planProductTaxonomy({
+      ...product, categoryTerms: relinkCategory ? product.categoryTerms : [], brand: missingBrand ? product.brand : null,
+    }, catalog, config.fallbackCategory, prepared, source.category_id) : null;
+    const repair = taxonomy ? {
+      id: source.product_id, previousCategoryId: source.category_id,
+      categoryId: relinkCategory ? taxonomy.categoryId : null, brandId: taxonomy.brandId,
+      brand: missingBrand || null,
+    } : null;
+    if (source.fingerprint === hash && source.url === product.canonical && source.source_key === key && !repair) {
       return { ...base, outcome: 'skipped' };
     }
-    return { ...base, outcome: 'updated', source, key };
+    const published = source.snapshot.catalogPublished;
+    const pendingCategory = source.snapshot.catalogCategoryPending && !relinkCategory;
+    return { ...base, outcome: 'updated', source, key, taxonomy, repair, snapshot: {
+      ...snapshot, ...(published ? { catalogPublished: true } : {}),
+      ...(pendingCategory ? { catalogCategoryPending: true } : {}),
+    } };
   }
   const inBatch = prepared.filter(({ draft }) => draft).map(({ draft }) => ({
     id: draft.id, name: draft.name, brand: draft.brand, images: draft.images, specifications: draft.specs, productLink: draft.link,
@@ -225,10 +344,11 @@ async function prepare(entry, job, config, preloaded, catalog, prepared) {
     specs: [...product.specs, ...[
       { label: 'SKU', value: product.sku }, { label: 'Model number', value: product.model },
     ].filter(({ value }) => value)].slice(0, 26),
-    images: directImages,
+    images: directImages, active: Boolean(job.cursor.fullCatalog),
   };
   const addonLinks = job.include_boxes ? planBoxLinks(product, draft.id, catalog.addons, prepared) : [];
   return { ...base, outcome: job.dry_run ? 'planned' : 'imported', draft, taxonomy, addonLinks,
+    snapshot: draft.active ? { ...snapshot, catalogPublished: true } : snapshot,
     ...(directImages.length ? { imageCounts: { externalImages: directImages.length } } : {}) };
 }
 
@@ -265,12 +385,30 @@ async function writeProducts(tx, prepared) {
   }] : []);
   if (drafts.length) await tx.execute(sql`
     INSERT INTO products (id, name, slug, description, price, discount_price, category_id, brand, brand_id,
-      stock, is_out_of_stock, images, is_active, show_on_home, cod_available, specifications, product_link)
+      stock, is_out_of_stock, images, is_active, show_on_home, is_best_seller, cod_available, specifications, product_link)
     SELECT id, name, slug, description, price, discount, "categoryId", brand, "brandId",
-      0, true, images, false, false, false, specs, link
+      CASE WHEN active THEN ${DEFAULT_STOCK} ELSE 0 END, NOT active, images, active, false, false, false, specs, link
     FROM jsonb_to_recordset(${staging(drafts)}::jsonb) AS x(id uuid, name text, slug text, description text,
-      price numeric, discount numeric, "categoryId" uuid, brand text, "brandId" uuid, images text[], specs jsonb, link text)
+      price numeric, discount numeric, "categoryId" uuid, brand text, "brandId" uuid, images text[], specs jsonb, link text, active boolean)
   `);
+  const repairs = prepared.flatMap(({ repair }) => repair ? [{
+    ...repair, categoryId: actualIds.get(repair.categoryId) || repair.categoryId,
+    brandId: actualIds.get(repair.brandId) || repair.brandId,
+  }] : []);
+  const repaired = repairs.length ? await rows(tx, sql`
+    WITH planned AS (
+      SELECT x.*, p.brand_id IS NULL AND x."brandId" IS NOT NULL AS fill_brand,
+        p.category_id = x."previousCategoryId" AND x."categoryId" IS NOT NULL AND p.category_id <> x."categoryId" AS move_category
+      FROM jsonb_to_recordset(${staging(repairs)}::jsonb) AS x(id uuid, "previousCategoryId" uuid,
+        "categoryId" uuid, "brandId" uuid, brand text)
+      JOIN products p ON p.id = x.id FOR UPDATE OF p
+    )
+    UPDATE products p SET brand_id = CASE WHEN x.fill_brand THEN x."brandId" ELSE p.brand_id END,
+      brand = CASE WHEN x.fill_brand THEN x.brand ELSE p.brand END,
+      category_id = CASE WHEN x.move_category THEN x."categoryId" ELSE p.category_id END
+    FROM planned x WHERE p.id = x.id AND (x.fill_brand OR x.move_category)
+    RETURNING x.fill_brand, x.move_category
+  `) : [];
   const links = prepared.flatMap(({ addonLinks }) => addonLinks || []);
   const newAddons = newBoxes(links);
   const insertedAddons = newAddons.length ? await rows(tx, sql`
@@ -308,12 +446,18 @@ async function writeProducts(tx, prepared) {
     SELECT hash, url FROM jsonb_to_recordset(${staging(assets)}::jsonb) AS x(hash text, url text)
     ON CONFLICT (hash) DO NOTHING
   `);
-  return { ...counts, newBoxes: insertedAddons.length };
+  return { ...counts, newBoxes: insertedAddons.length,
+    brandsBackfilled: repaired.filter(({ fill_brand }) => fill_brand).length,
+    categoriesCorrected: repaired.filter(({ move_category }) => move_category).length,
+  };
 }
 
-async function saveBatch(job, config, prepared) {
+async function saveBatch(job, config, prepared, verifiedBrands) {
   return boundedWrite(job, config, estimateBytes(prepared), async (tx, latest) => {
     const cursor = { ...latest.cursor };
+    if (cursor.fullCatalog && verifiedBrands.length) cursor.catalog = {
+      ...cursor.catalog, verifiedBrands: [...(cursor.catalog?.verifiedBrands || []), ...verifiedBrands],
+    };
     let taxonomyCounts;
     if (job.dry_run) {
       const categories = prepared.flatMap((item) => item.taxonomy?.categories || []);
@@ -333,6 +477,7 @@ async function saveBatch(job, config, prepared) {
     let counters = addCounts(latest.counters, taxonomyCounts);
     const outcomes = prepared.map((item) => {
       counters = addCounts(counters, { processed: 1, [item.outcome]: 1, ...item.imageCounts,
+        brandsUnresolved: job.cursor.fullCatalog && item.draft && !item.draft.brandId ? 1 : 0,
         unavailable: /^(OutOfStock|Discontinued)$/.test(item.product?.availability || '') ? 1 : 0,
         boxOptions: job.include_boxes ? item.product?.options.filter(({ label }) => /\bbox(?:es)?\b/i.test(label)).length || 0 : 0,
         linkedBoxes: item.addonLinks?.length || 0,
@@ -365,6 +510,7 @@ async function processEntries(job, config, entries, read, deadline) {
     categories: [...categories, ...(preview?.categories || []).filter((term) => !categories.some(({ slug }) => slug === term.slug))],
     brands: [...brands, ...(preview?.brands || []).filter((term) => !brands.some(({ slug }) => slug === term.slug))],
     addons: [...addons, ...(preview?.addons || []).filter((term) => !addons.some(({ id }) => id === term.id))],
+    cachedBrands: new Map(job.cursor.catalog?.verifiedBrands || []), verifiedBrands: new Map(),
   };
   await patchJob(db, job, { phase: 'checking_products' });
   const storage = await measureStorage(config);
@@ -372,17 +518,22 @@ async function processEntries(job, config, entries, read, deadline) {
   const prepared = [];
   let pause = null;
   let imagePhase = false;
-  let preloaded = null;
+  const preloaded = new Map();
+  const concurrency = job.cursor.fullCatalog && config.direct ? config.productConcurrency : 2;
   for (const [index, entry] of entries.entries()) {
     if (Date.now() + 3500 >= deadline) break;
-    const [state] = await rows(db, sql`SELECT stop_requested FROM product_sync_jobs WHERE id = ${job.id} AND lease = ${job.lease}`);
-    if (!state || state.stop_requested) break;
+    if (index % concurrency === 0) {
+      const [state] = await rows(db, sql`SELECT stop_requested FROM product_sync_jobs WHERE id = ${job.id} AND lease = ${job.lease}`);
+      if (!state || state.stop_requested) break;
+    }
+    const lookahead = Date.now() + 6500 < deadline ? concurrency : 1;
+    for (const next of entries.slice(index, index + lookahead)) {
+      if (!preloaded.has(next.id)) preloaded.set(next.id, preloadProduct(next, read, job, catalog));
+    }
     try {
-      const current = await (preloaded || preloadProduct(entry, read));
-      preloaded = null;
+      const current = await preloaded.get(entry.id);
+      preloaded.delete(entry.id);
       if (current.error) throw current.error;
-      const next = entries[index + 1];
-      preloaded = next && Date.now() + 6500 < deadline ? preloadProduct(next, read) : null;
       let item = await prepare(entry, job, config, current, catalog, prepared);
       if (item.draft && (job.dry_run || !config.direct)) {
         if (!imagePhase) {
@@ -394,7 +545,7 @@ async function processEntries(job, config, entries, read, deadline) {
       prepared.push(item);
     } catch (error) {
       if (!(error instanceof SyncError)) {
-        await preloaded;
+        await Promise.all(preloaded.values());
         throw error;
       }
       if (error.retryAfter || error.message === 'Supplier returned HTTP 403.') {
@@ -405,15 +556,17 @@ async function processEntries(job, config, entries, read, deadline) {
     }
   }
   // Finish speculative reads before checkpointing so a supplier pause applies to the next slice.
-  const pending = await preloaded;
-  const pendingError = pending?.error;
-  if (pendingError?.retryAfter > (pause?.retryAfter || (pause ? 1 : 0)) ||
-    (!(pause?.retryAfter > 1) && pendingError?.message === 'Supplier returned HTTP 403.')) {
-    pause = pendingError;
+  for (const { error } of await Promise.all(preloaded.values())) {
+    if (error?.retryAfter > (pause?.retryAfter || (pause ? 1 : 0)) ||
+      (!(pause?.retryAfter > 1) && error?.message === 'Supplier returned HTTP 403.')) {
+      pause = error;
+    }
   }
   if (prepared.length) {
+    const verifiedBrands = (await Promise.allSettled([...catalog.verifiedBrands].map(async ([tag, name]) => [tag, await name])))
+      .flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
     await patchJob(db, job, { phase: prepared.some(({ draft }) => draft) ? 'importing' : 'updating' });
-    job = await saveBatch(job, config, prepared);
+    job = await saveBatch(job, config, prepared, verifiedBrands);
   }
   if (pause && job) throw pause;
   return job;
@@ -429,11 +582,14 @@ async function release(job, error) {
       const reason = error instanceof SyncError ? error.message : 'Database or synchronization worker failed. Resume from the last saved checkpoint.';
       await finish(tx, current, error.status === 422 && !current.counters.discovered ? 'failed' : 'interrupted', reason);
     } else {
+      const delay = error?.retryAfter > 1 ? error.retryAfter : 0;
+      const next = sql`now() + make_interval(secs => ${delay})`;
+      // Keep local jobs outside older hosted workers' run-after window during rollout.
       await tx.execute(sql`
         UPDATE product_sync_jobs SET lease = NULL, lease_until = NULL,
-          phase = ${error?.retryAfter > 1 ? 'backoff' : 'queued'},
-          reason = ${error?.retryAfter > 1 ? error.message : null},
-          run_after = now() + make_interval(secs => ${error?.retryAfter > 1 ? error.retryAfter : 0}) WHERE id = ${job.id}
+          phase = ${delay ? 'backoff' : 'queued'}, reason = ${delay ? error.message : null},
+          cursor = ${current.cursor.localOnly ? sql`jsonb_set(cursor, '{localRunAfter}', to_jsonb(${next}))` : sql`cursor`},
+          run_after = ${current.cursor.localOnly ? sql`run_after` : next} WHERE id = ${job.id}
       `);
     }
   });
@@ -442,7 +598,7 @@ async function release(job, error) {
 export async function runProductSync(deps = {}) {
   const settings = deps.config || syncConfig();
   await ensureSchema();
-  let job = await claim();
+  let job = await claim(deps.localWorker === true);
   if (!job) {
     await pruneHistory(settings);
     return { state: 'idle' };
@@ -457,6 +613,14 @@ export async function runProductSync(deps = {}) {
     if (!ready) return { state: 'stopped' };
     job = ready;
     while (job && Date.now() + 3500 < deadline) {
+      if (job.cursor.fullCatalog && !job.cursor.done && !job.cursor.catalog?.seeded) {
+        job = await stageExistingImports(job, config);
+        continue;
+      }
+      if (job.cursor.fullCatalog && !job.cursor.done && !job.cursor.catalog?.brands) {
+        job = await discoverCatalog(job, config, read, deadline);
+        continue;
+      }
       const entries = await rows(db, sql`
         SELECT id, url FROM product_sync_entries WHERE job_id = ${job.id} AND outcome = 'pending'
         ORDER BY id LIMIT ${config.batch}
@@ -464,7 +628,7 @@ export async function runProductSync(deps = {}) {
       if (entries.length) {
         job = await processEntries(job, config, entries, read, deadline);
       } else if (!job.cursor.done) {
-        job = await discover(job, config, read);
+        job = job.cursor.fullCatalog ? await discoverCatalog(job, config, read, deadline) : await discover(job, config, read);
       } else {
         await patchJob(db, job, { phase: 'finalizing' });
         await db.transaction(async (tx) => {

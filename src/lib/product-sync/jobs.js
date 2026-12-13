@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { ACTIVE, RESUMABLE, SOURCE, SyncError, estimateBytes, storageAllows, storageStopMessage, syncConfig } from './config.js';
+import { ACTIVE, LOCAL_WORKER_RUN_AFTER, RESUMABLE, SOURCE, SyncError, estimateBytes, storageAllows, storageStopMessage, syncConfig } from './config.js';
 import { measureStorage } from './storage.js';
 
 const jobLock = 903472661;
@@ -41,10 +41,12 @@ export async function startJob(user, action, input, config = syncConfig()) {
       if (!storageAllows(storage, 8192)) throw new SyncError(storageStopMessage(config), 409);
       const [job] = await rows(tx, sql`
         UPDATE product_sync_jobs SET status = 'pending', phase = 'queued', finished_at = NULL,
-        reason = NULL, stop_requested = false, lease = NULL, lease_until = NULL, run_after = now(),
+        reason = NULL, stop_requested = false, lease = NULL, lease_until = NULL,
+        cursor = cursor - 'localRunAfter',
+        run_after = ${previous.cursor.localOnly ? sql`${LOCAL_WORKER_RUN_AFTER}::timestamptz` : sql`now()`},
         storage_after = ${storage.bytes} WHERE id = ${previous.id} RETURNING id, status
       `);
-      return job;
+      return { ...job, localOnly: Boolean(previous.cursor.localOnly) };
     }
     let retry = [];
     if (action === 'retry') {
@@ -60,14 +62,18 @@ export async function startJob(user, action, input, config = syncConfig()) {
     const cursor = {
       ...(retry.length ? { done: true } : {}),
       ...(useSupplierImages ? { useSupplierImages: true } : {}),
+      ...((previous?.cursor?.fullCatalog || input.fullCatalog) ? { fullCatalog: true } : {}),
+      ...((previous ? previous.cursor?.localOnly : input.localOnly) ? { localOnly: true } : {}),
+      ...(retry.length && previous?.cursor?.catalog ? { catalog: previous.cursor.catalog } : {}),
     };
     const [job] = await rows(tx, sql`
       INSERT INTO product_sync_jobs
-        (admin_id, admin_name, dry_run, sample_size, include_boxes, cursor, counters, storage_before, storage_after)
+        (admin_id, admin_name, dry_run, sample_size, include_boxes, cursor, counters, storage_before, storage_after, run_after)
       VALUES (${user.id}, ${String(user.name || user.email || 'Admin').slice(0, 255)}, ${dryRun},
         ${previous?.sample_size ?? input.sampleSize ?? 8}, ${previous?.include_boxes ?? input.includeBoxes ?? true},
         ${JSON.stringify(cursor)}::jsonb, ${JSON.stringify({ discovered: retry.length })}::jsonb,
-        ${storage.bytes}, ${storage.bytes}) RETURNING id, status
+      ${storage.bytes}, ${storage.bytes}, ${cursor.localOnly ? sql`${LOCAL_WORKER_RUN_AFTER}::timestamptz` : sql`now()`})
+      RETURNING id, status, cursor
     `);
     if (retry.length) {
       await tx.execute(sql`
@@ -79,7 +85,7 @@ export async function startJob(user, action, input, config = syncConfig()) {
         WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(retry.map(({ id }) => id))}::jsonb))
       `);
     }
-    return job;
+    return { id: job.id, status: job.status, localOnly: Boolean(job.cursor.localOnly) };
   });
 }
 
@@ -104,7 +110,8 @@ export function presentJob(job) {
   return {
     id, admin: admin_name, status, phase, dryRun: dry_run, includeBoxes: include_boxes, stopRequested: stop_requested,
     reason, counts: counters, totalKnown: Boolean(cursor.done), createdAt: created_at, startedAt: started_at,
-    finishedAt: finished_at, runAfter: run_after, leaseUntil: lease_until,
+    fullCatalog: Boolean(cursor.fullCatalog), localOnly: Boolean(cursor.localOnly),
+    finishedAt: finished_at, runAfter: cursor.localOnly ? cursor.localRunAfter || null : run_after, leaseUntil: lease_until,
     durationMs: started_at ? Math.max(0, new Date(finished_at || Date.now()) - new Date(started_at)) : 0,
     storageBefore: Number(storage_before), storageAfter: Number(storage_after),
     estimatedAdded: Math.max(0, Number(storage_after) - Number(storage_before)),

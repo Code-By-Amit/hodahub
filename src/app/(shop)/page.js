@@ -66,7 +66,7 @@ async function getHomepageData() {
         .orderBy(desc(products.createdAt), desc(products.id))
         .limit(10),
       getBestSellerProducts(10),
-      brandService.getBrands().catch(() => ({ brands: [] })),
+      brandService.getBrands({ homeOnly: true }).catch(() => ({ brands: [] })),
     ]);
 
     return {

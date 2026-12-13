@@ -6,8 +6,7 @@ import { AppError } from '@/lib/errors';
 import { buildBrandCatalog } from '@/lib/brand-order';
 
 // 60-second in-memory cache for derived brands
-let cachedBrandsData = null;
-let lastCacheTime = 0;
+const brandCatalogCache = new Map();
 const CACHE_TTL_MS = 60 * 1000;
 
 const brandCategoriesCache = new Map();
@@ -17,17 +16,17 @@ let brandCategoriesCacheTimestamp = 0;
  * Derives unique brands from active, in-stock products with deterministic slugs,
  * product counts, and tile images (brand logo or first image of the best active product).
  */
-async function deriveAllBrands(forceRefresh = false) {
+async function deriveAllBrands(homeOnly = false) {
   const now = Date.now();
-  if (!forceRefresh && cachedBrandsData && now - lastCacheTime < CACHE_TTL_MS) {
-    return cachedBrandsData;
-  }
+  const cached = brandCatalogCache.get(homeOnly);
+  if (cached && now - cached.measuredAt < CACHE_TTL_MS) return cached;
 
   const conditions = [
     eq(products.isActive, true),
     eq(products.isOutOfStock, false),
     gt(products.stock, 0),
   ];
+  if (homeOnly) conditions.push(eq(products.showOnHome, true));
 
   const productRows = await db
     .select({
@@ -58,9 +57,9 @@ async function deriveAllBrands(forceRefresh = false) {
   const brandsList = buildBrandCatalog(productRows, registeredBrands);
   const slugToBrandMap = new Map(brandsList.map((brand) => [brand.slug, brand]));
 
-  cachedBrandsData = { brandsList, slugToBrandMap };
-  lastCacheTime = now;
-  return cachedBrandsData;
+  const data = { brandsList, slugToBrandMap, measuredAt: now };
+  brandCatalogCache.set(homeOnly, data);
+  return data;
 }
 
 export const brandService = {
@@ -74,7 +73,7 @@ export const brandService = {
   /**
    * GET paginated and filtered brands list
    */
-  async getBrands({ q = '', page, limit, category } = {}) {
+  async getBrands({ q = '', page, limit, category, homeOnly = false } = {}) {
     // If category filter is supplied, compute category-scoped brands
     if (category) {
       const conditions = [
@@ -135,7 +134,7 @@ export const brandService = {
       };
     }
 
-    const { brandsList } = await deriveAllBrands();
+    const { brandsList } = await deriveAllBrands(homeOnly);
     let filtered = [...brandsList];
 
     if (q && q.trim()) {

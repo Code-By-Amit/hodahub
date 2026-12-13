@@ -6,10 +6,11 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
 import axios from 'axios';
 import { setTimeout as delay } from 'node:timers/promises';
-import { storageResult, syncConfig, syncContinuationUrl } from '../src/lib/product-sync/config.js';
+import { storageResult, SyncError, syncConfig, syncContinuationUrl } from '../src/lib/product-sync/config.js';
 import { resolveImages } from '../src/lib/product-sync/images.js';
 import { matchManualProduct } from '../src/lib/product-sync/matching.js';
-import { imageUrl, parseProduct, productUrl, SITEMAP, supplierReader } from '../src/lib/product-sync/supplier.js';
+import { parseCatalogPage, resolveTaggedBrand } from '../src/lib/product-sync/catalog.js';
+import { CATALOG_ARCHIVES, imageUrl, parseProduct, productUrl, SITEMAP, supplierReader } from '../src/lib/product-sync/supplier.js';
 
 const pg = new PGlite();
 const dialect = new PgDialect();
@@ -79,6 +80,7 @@ before(async () => {
       category_id uuid NOT NULL REFERENCES categories, parent_id uuid NOT NULL REFERENCES categories, UNIQUE (category_id, parent_id));
     ALTER TABLE products ADD COLUMN IF NOT EXISTS product_link text;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS show_on_home boolean DEFAULT true;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS is_best_seller boolean DEFAULT false;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS cod_available boolean DEFAULT true;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS is_out_of_stock boolean DEFAULT false;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS brand_id uuid REFERENCES brands;
@@ -446,6 +448,125 @@ test('uses fallback for missing categories and reports ambiguous local records b
     SELECT c.slug, p.brand_id FROM products p JOIN categories c ON c.id = p.category_id
     WHERE p.product_link = $1
   `, [url('missing-taxonomy')])).rows[0], { slug: 'watches', brand_id: null });
+});
+
+function archivePage(address, slugs, next = null) {
+  const page = new URL(address).pathname.match(/\/page\/(\d+)\/$/)?.[1] || 1;
+  return `<main><div class="products">${slugs.map((slug) => `<div class="product-small product type-product status-publish">
+    <a href="${url(slug)}">${slug}</a></div>`).join('')}</div>
+    <nav class="woocommerce-pagination"><span class="page-number current">${page}</span>
+    ${next ? `<a class="next page-number" href="${next}">Next</a>` : ''}</nav>
+    <label><input name="tk_brand[]" value="catalog-optics"> Catalog Optics <i>12</i></label>
+    <label><input name="tk_brand[]" value="catalog-leather"> Catalog Leather <i>8</i></label>
+    </main>`;
+}
+
+test('validates supplier pagination and reads explicit brand filter labels', () => {
+  const root = CATALOG_ARCHIVES[0];
+  assert.deepEqual(parseCatalogPage(archivePage(root, ['a-product'], `${root}page/2/`), root), {
+    urls: [url('a-product')], next: `${root}page/2/`, brands: [['catalog-optics', 'Catalog Optics'], ['catalog-leather', 'Catalog Leather']],
+  });
+  assert.throws(() => parseCatalogPage(archivePage(root, ['a-product'], `${CATALOG_ARCHIVES[1]}page/2/`), root), /pagination changed/);
+  assert.throws(() => parseCatalogPage(archivePage(root, ['a-product']), `${root}page/3/`), /different catalog page/);
+});
+
+test('resolves a corroborated supplier brand tag once and ignores generic classification tags', async () => {
+  const calls = [];
+  const read = async (address, kind) => {
+    calls.push([address, kind]);
+    return '<nav class="woocommerce-breadcrumb">Home / Products tagged “Marc Jacobs”</nav>';
+  };
+  const verified = new Map();
+  const product = { name: 'Marc Jacobbs 1005 Flip Sunglass', tags: ['marc-jacobs', 'sunglass-men'] };
+  assert.deepEqual(await Promise.all([
+    resolveTaggedBrand(product, read, new Map(), verified), resolveTaggedBrand(product, read, new Map(), verified),
+  ]), ['Marc Jacobs', 'Marc Jacobs']);
+  assert.equal(await resolveTaggedBrand({ name: 'Automatic Watch', tags: ['automatic', 'watch-men'] }, read, new Map(), verified), null);
+  assert.deepEqual(calls, [['https://timeskeepers.in/product-tag/marc-jacobs/', 'brand']]);
+});
+
+test('full local catalog resumes pagination, repairs linked imports, and publishes with safe homepage defaults', async () => {
+  const old = 'full-catalog-existing';
+  await run('start', start, catalog({ [old]: product(old, 9010, { brand: null }) }));
+  const [original] = (await pg.query('SELECT id FROM products WHERE product_link = $1', [url(old)])).rows;
+  await pg.query(`INSERT INTO categories (name, slug) VALUES ('Sunglasses', 'sunglasses'), ('Women''s Bags Collection', 'women-s-bags-collection') ON CONFLICT DO NOTHING`);
+  const glasses = 'full-catalog-special-sunglasses';
+  const belt = 'full-catalog-special-belt';
+  const woman = 'full-catalog-special-ladies-watch';
+  const man = 'full-catalog-special-mens-watch';
+  const bag = 'full-catalog-special-bag';
+  const manual = 'full-catalog-manual-link';
+  await pg.query(`INSERT INTO products (name, slug, price, category_id, product_link, is_active, stock)
+    SELECT 'Manual Catalog Product', $1, 250, id, $2, false, 3 FROM categories WHERE slug='watches'`, [manual, url(manual)]);
+  const mockDetails = new Map([
+    [old, [9010, 'mens-watch-2', 'catalog-optics']], [glasses, [9011, 'premium-sunglasses', 'catalog-optics']],
+    [belt, [9012, 'belts', 'catalog-leather']], [woman, [9013, 'ladies-watch', 'catalog-optics']],
+    [man, [9014, 'mens-watch-2', 'catalog-optics']], [bag, [9015, 'handbags', 'catalog-leather']],
+    [manual, [9016, 'handbags', 'catalog-leather']],
+  ]);
+  const [sunglasses, belts, ladies, men, shop] = CATALOG_ARCHIVES;
+  const secondPage = `${sunglasses}page/2/`;
+  const archives = new Map([
+    [sunglasses, archivePage(sunglasses, [glasses], secondPage)],
+    [secondPage, archivePage(secondPage, [glasses, woman])],
+    [belts, archivePage(belts, [belt])], [ladies, archivePage(ladies, [woman])],
+    [men, archivePage(men, [man, old])], [shop, archivePage(shop, [bag, glasses, manual])],
+  ]);
+  let unavailable = true;
+  const calls = [];
+  const read = async (address, kind) => {
+    assert.notEqual(kind, 'image');
+    assert.notEqual(kind, 'embed');
+    assert.notEqual(kind, 'xml');
+    if (kind === 'catalog') {
+      calls.push(address);
+      if (address === secondPage && unavailable) throw new SyncError('Supplier returned HTTP 503.', 503);
+      return archives.get(address);
+    }
+    const item = new URL(address).pathname.split('/')[2];
+    const details = mockDetails.get(item);
+    if (!details) throw new SyncError('Supplier returned HTTP 404.');
+    const [id, category, brand] = details;
+    return product(item, id, { brand: null }).replace('</body>', `<div id="product-${id}"
+      class="product product_cat-${category} product_tag-${brand} product_tag-watch-men"></div></body>`);
+  };
+  const input = { ...start, fullCatalog: true, localOnly: true };
+  const job = await startJob(admin, 'start', input, config);
+  assert.equal(job.localOnly, true);
+  assert.equal((await runProductSync({ config, read })).state, 'idle');
+  const [legacy] = (await pg.query('SELECT run_after > now() AS waiting, lease FROM product_sync_jobs WHERE id=$1', [job.id])).rows;
+  assert.deepEqual(legacy, { waiting: true, lease: null });
+  await runProductSync({ config, read, localWorker: true });
+  assert.equal((await report(job.id, 1)).job.status, 'interrupted');
+  assert.equal((await report(job.id, 1)).job.counts.catalogPages, 1);
+  unavailable = false;
+  await startJob(admin, 'resume', { jobId: job.id }, config);
+  await runProductSync({ config, read, localWorker: true });
+  const result = (await report(job.id, 1)).job;
+  assert.equal(result.counts.catalogPages, 6);
+  assert.equal(result.counts.imported, 5);
+  assert.equal(result.counts.matched, 1);
+  assert.equal(result.totalKnown, true);
+  assert.equal(calls.filter((address) => address === sunglasses).length, 1);
+  const records = (await pg.query(`SELECT p.id, p.slug, p.product_link, p.is_active, p.stock, p.show_on_home, p.is_best_seller,
+    c.slug AS category, b.slug AS brand FROM products p JOIN categories c ON c.id = p.category_id
+    LEFT JOIN brands b ON b.id = p.brand_id WHERE p.product_link LIKE '%/full-catalog-%'`)).rows;
+  assert.equal(records.length, 7);
+  const byLink = new Map(records.map((row) => [row.product_link, row]));
+  assert.equal(byLink.get(url(old)).id, original.id);
+  for (const [item, category] of [[old, 'men-s-watch'], [man, 'men-s-watch'], [woman, 'ladies-watch'],
+    [glasses, 'sunglasses'], [belt, 'belts'], [bag, 'women-s-bags-collection']]) {
+    const row = byLink.get(url(item));
+    assert.deepEqual([row.is_active, row.stock, row.show_on_home, row.is_best_seller, row.category, row.brand],
+      [true, 10, false, false, category, item === belt || item === bag ? 'catalog-leather' : 'catalog-optics']);
+  }
+  assert.deepEqual([byLink.get(url(manual)).stock, byLink.get(url(manual)).is_active, byLink.get(url(manual)).category], [3, false, 'watches']);
+  await pg.query(`UPDATE products SET is_active = false, stock = 5 WHERE id = $1`, [original.id]);
+  const repeats = await startJob(admin, 'start', input, config);
+  await runProductSync({ config, read, localWorker: true });
+  assert.equal((await report(repeats.id, 1)).job.counts.imported || 0, 0);
+  const [disabled] = (await pg.query(`SELECT is_active, stock FROM products WHERE id = $1`, [original.id])).rows;
+  assert.deepEqual(disabled, { is_active: false, stock: 5 });
 });
 
 test('runs an optional eight-product public sample with local reporting only', {

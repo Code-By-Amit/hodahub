@@ -12,7 +12,7 @@ const jobId = z.uuid();
 const actions = z.discriminatedUnion('action', [
   z.object({ action: z.literal('start'), confirmed: z.literal(true), dryRun: z.literal(false).default(false),
     includeBoxes: z.boolean().default(true),
-    useSupplierImages: z.boolean().optional() }),
+    localOnly: z.boolean().default(true), useSupplierImages: z.boolean().optional() }),
   z.object({ action: z.literal('stop'), jobId }),
   z.object({ action: z.literal('resume'), jobId }),
   z.object({ action: z.literal('retry'), jobId }),
@@ -42,8 +42,8 @@ export const POST = routeHandler({
       queueWorker();
       return ApiResponse.success({ accepted: true }, 202);
     }
-    const job = await startJob(user, data.action, data);
-    queueWorker();
+    const job = await startJob(user, data.action, { ...data, fullCatalog: data.action === 'start' });
+    if (!job.localOnly) queueWorker();
     return ApiResponse.success(job, 202);
   }),
 });

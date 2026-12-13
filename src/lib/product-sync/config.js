@@ -17,6 +17,7 @@ export class SyncError extends Error {
 }
 
 export const SOURCE = 'timeskeepers';
+export const LOCAL_WORKER_RUN_AFTER = '9999-01-01T00:00:00.000Z';
 export const ACTIVE = ['pending', 'running'];
 export const RESUMABLE = ['cancelled', 'storage_limit', 'interrupted'];
 export const STORAGE_WARNING = 'Your database storage is getting full. You are approaching the free database storage limit.';
@@ -37,6 +38,7 @@ export function syncConfig() {
     reserveBytes: reserve * MB,
     batch: setting('PRODUCT_SYNC_BATCH_SIZE', 100, 1, 200),
     delay: setting('PRODUCT_SYNC_REQUEST_DELAY_MS', 600, 300, 5000),
+    productConcurrency: setting('PRODUCT_SYNC_PRODUCT_CONCURRENCY', 4, 1, 6),
     imageConcurrency: setting('PRODUCT_SYNC_IMAGE_CONCURRENCY', 2, 1, 4),
     retention: setting('PRODUCT_SYNC_RETENTION_DAYS', 30, 1, 180),
   };

@@ -17,6 +17,7 @@ const statusLabels = {
 };
 const phaseLabels = {
   queued: 'Waiting for a worker', discovering: 'Discovering products', scanning: 'Scanning product sitemaps',
+  scanning_catalog: 'Scanning supplier category and shop pages', publishing_drafts: 'Publishing existing supplier drafts',
   checking_products: 'Checking existing products', processing_images: 'Processing product images',
   importing: 'Preparing product imports', updating: 'Saving synchronization results', checking_storage: 'Checking database storage',
   finalizing: 'Finalizing synchronization', backoff: 'Waiting for the supplier to allow requests',
@@ -32,6 +33,11 @@ const imageMetrics = [
 ];
 const creationMetrics = [
   ['newCategories', 'Categories'], ['newBrands', 'Brands'], ['newBoxes', 'Boxes'],
+];
+const catalogMetrics = [
+  ['catalogPages', 'Catalog pages scanned'], ['activated', 'Existing drafts activated'],
+  ['brandsBackfilled', 'Existing brands linked'], ['categoriesCorrected', 'Existing categories corrected'],
+  ['brandsUnresolved', 'New products without a verified brand'],
 ];
 const confirmMessage = 'This will scan the authorized supplier catalog, import new products and synchronize existing imported products. Existing manually managed product information will be protected, and duplicate products will not be created. Do you want to continue?';
 const activeStatus = (status) => status === 'pending' || status === 'running';
@@ -81,6 +87,7 @@ function JobSummary({ job }) {
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
         {[...processMetrics, ...mediaMetrics].map(([key, label]) => <Metric key={key} label={label} value={counts[key] || 0} />)}
         {creationMetrics.map(([key, label]) => <Metric key={key} label={`${label} ${job.dryRun ? 'planned' : 'created'}`} value={counts[key] || 0} />)}
+        {job.fullCatalog && catalogMetrics.map(([key, label]) => <Metric key={key} label={label} value={counts[key] || 0} />)}
       </dl>
       <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric label="Duration" value={time(job.durationMs)} />
@@ -101,6 +108,7 @@ export default function ProductSyncPage() {
   const [confirm, setConfirm] = useState(null);
   const [useSupplierImages, setUseSupplierImages] = useState(false);
   const [includeBoxes, setIncludeBoxes] = useState(true);
+  const [localOnly, setLocalOnly] = useState(true);
   const [showSupplierProducts, setShowSupplierProducts] = useState(false);
   const [supplierPage, setSupplierPage] = useState(1);
   const dashboard = useQuery({
@@ -125,7 +133,7 @@ export default function ProductSyncPage() {
   });
 
   useEffect(() => {
-    if (!active || active.stopRequested) return;
+    if (!active || active.stopRequested || active.localOnly) return;
     if (active.leaseUntil && new Date(active.leaseUntil).getTime() > Date.now()) return;
     if (new Date(active.runAfter).getTime() > Date.now()) return;
     api.post(endpoint, { action: 'continue' }).catch(() => {});
@@ -231,6 +239,7 @@ export default function ProductSyncPage() {
             <Status status={active.status} />
           </div>
           <p className="mt-2 text-xs text-warm-600" role="status">{phaseLabels[active.phase] || 'Waiting for the next batch'}{percent !== undefined && ` · ${percent}%`}</p>
+          {active.localOnly && <p className="mt-1 text-xs text-warm-600">Local worker · <code>npm run product-sync:worker</code></p>}
           <progress aria-label="Product synchronization progress" className="mt-2 h-2 w-full accent-brand-600" max={100} value={percent} />
           {active.reason && <p className="mt-2 text-xs text-amber-800">{active.reason} {active.phase === 'backoff' && `Next attempt after ${date(active.runAfter)}.`}</p>}
           {active.stopRequested && <p className="mt-2 text-xs text-warm-600">Stopping at a safe checkpoint.</p>}
@@ -249,14 +258,17 @@ export default function ProductSyncPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Status status={job.status} />
-              {!job.dryRun && ['interrupted', 'storage_limit', 'cancelled'].includes(job.status) &&
+              {!job.dryRun && (job.fullCatalog || !job.reason?.includes('Supplier returned HTTP 404.')) &&
+                ['interrupted', 'storage_limit', 'cancelled'].includes(job.status) &&
                 <ActionButton disabled={!ready || Boolean(active)} onClick={() => setConfirm({ type: 'resume', id: job.id })}>Resume</ActionButton>}
               {!job.dryRun && reportData.retryable > 0 && <ActionButton disabled={!ready || Boolean(active)}
                 onClick={() => setConfirm({ type: 'retry', id: job.id })}>Retry failed ({reportData.retryable})</ActionButton>}
             </div>
           </div>
           {job.reason && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{job.reason}</p>}
-          {job.dryRun && <p className="mt-2 text-xs text-warm-600">This preview shows what the import would create. Use Sync Products to save product drafts.</p>}
+          {job.status === 'interrupted' && !job.fullCatalog && job.reason?.includes('Supplier returned HTTP 404.') &&
+            <p className="mt-2 text-xs text-warm-600">Start a new sync to use category and shop pagination. Existing product links will be reused.</p>}
+          {job.dryRun && <p className="mt-2 text-xs text-warm-600">This preview shows what the import would create.</p>}
           <JobSummary job={job} />
           {reportData.entries.length > 0 && (
             <div className="mt-4 border-t border-warm-200 pt-4">
@@ -359,7 +371,7 @@ export default function ProductSyncPage() {
         title="Confirm Product Synchronization" size="md">
         <div className="space-y-3 text-sm text-warm-700">
           <p>{confirmMessage}</p>
-          <p className="text-xs text-warm-600">New products are saved as drafts, together with any missing categories, brands, and selected box options.</p>
+          <p className="text-xs text-warm-600">New products and existing supplier drafts become active with 10 units by default and stay off the homepage. Review supplier availability before selling.</p>
           {needsImageSelection && <label className="flex items-start gap-2 rounded-lg border border-warm-200 p-3 text-xs">
             <input type="checkbox" checked={useSupplierImages} disabled={action.isPending}
               onChange={(event) => setUseSupplierImages(event.target.checked)} />
@@ -367,11 +379,15 @@ export default function ProductSyncPage() {
           </label>}
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={includeBoxes} disabled={action.isPending}
             onChange={(event) => setIncludeBoxes(event.target.checked)} /> Include supplier box options</label>
+          <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={localOnly} disabled={action.isPending}
+            onChange={(event) => setLocalOnly(event.target.checked)} />
+            <span>Run on the local worker <code>npm run product-sync:worker</code></span>
+          </label>
           <div className="flex justify-end gap-2 pt-2">
             <ActionButton size="md" disabled={action.isPending} onClick={() => setConfirm(null)}>Cancel</ActionButton>
             <ActionButton size="md" variant="primary" loading={action.isPending}
               disabled={!ready || Boolean(active) || needsImageSelection && !useSupplierImages}
-              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: false, includeBoxes,
+              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: false, includeBoxes, localOnly,
                 useSupplierImages: needsImageSelection && useSupplierImages })}>
               Start import
             </ActionButton>

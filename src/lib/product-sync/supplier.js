@@ -8,6 +8,8 @@ import { SyncError } from './config.js';
 
 export const SUPPLIER = 'https://timeskeepers.in';
 export const SITEMAP = `${SUPPLIER}/wp-sitemap.xml`;
+export const CATALOG_ARCHIVES = ['sunglasses', 'belts', 'ladies-watch', 'mens-watch']
+  .map((slug) => `${SUPPLIER}/product-category/${slug}/`).concat(`${SUPPLIER}/shop/`);
 const imagePaths = {
   'timeskeepers.in': /^\/wp-content\/uploads\/(?!wc-logs\/|woocommerce_uploads\/)/i,
   'cdn.cartpe.in': /^\/images\/(?:gallery(?:_[a-z]+)?|products)\//i,
@@ -59,6 +61,21 @@ export function sitemapUrl(value) {
     !url.search && !url.hash ? url.href : null;
 }
 
+export function catalogPageUrl(value) {
+  const url = httpsUrl(value);
+  if (url?.origin !== SUPPLIER || url.search || url.hash) return null;
+  const archive = CATALOG_ARCHIVES.find((base) => url.href.startsWith(base));
+  if (!archive) return null;
+  const suffix = url.href.slice(archive.length);
+  return !suffix || /^page\/[1-9]\d{0,4}\/$/.test(suffix) ? url.href : null;
+}
+
+export function brandTagUrl(value) {
+  const url = httpsUrl(value);
+  return url?.origin === SUPPLIER && !url.search && !url.hash &&
+    /^\/product-tag\/[a-z0-9][a-z0-9-]{0,80}\/$/.test(url.pathname) ? url.href : null;
+}
+
 export function imageUrl(value) {
   let url = httpsUrl(value);
   if (url?.hostname === 'images.weserv.nl' && url.pathname === '/') {
@@ -90,7 +107,8 @@ export function supplierReader(requestDelay, deadline = Infinity) {
   }
   return async (url, kind = 'html') => {
     const media = kind === 'image' || kind === 'embed';
-    const allowed = media ? imageUrl(url) : kind === 'xml' ? sitemapUrl(url) : productUrl(url);
+    const allowed = media ? imageUrl(url) : kind === 'xml' ? sitemapUrl(url)
+      : kind === 'catalog' ? catalogPageUrl(url) : kind === 'brand' ? brandTagUrl(url) : productUrl(url);
     if (allowed !== url) throw new SyncError('Source URL is outside the approved catalog.');
     const appUrl = process.env.NEXT_PUBLIC_APP_URL;
     const storefrontOrigin = kind === 'embed' && /^https?:\/\//.test(appUrl || '') && URL.canParse(appUrl)
@@ -173,18 +191,29 @@ export function parseProduct(html, requested) {
   const canonical = productUrl(product?.url || $('link[rel=canonical]').attr('href') || requested);
   const name = clean(product?.name || $('h1.product_title').first().text(), 500);
   if (!name || !canonical) throw new SyncError('Product name or canonical URL is missing.');
-  const id = $('body').attr('class')?.match(/(?:^|\s)postid-(\d+)(?:\s|$)/)?.[1] || null;
+  const main = $('.product[id^="product-"]').first();
+  const id = $('body').attr('class')?.match(/(?:^|\s)postid-(\d+)(?:\s|$)/)?.[1] ||
+    main.attr('id')?.match(/^product-(\d+)$/)?.[1] || null;
+  const classes = (main.attr('class') || '').split(/\s+/);
+  const termsFromClass = (prefix) => classes.filter((name) => name.startsWith(prefix))
+    .map((name) => name.slice(prefix.length)).filter((slug) => /^[a-z0-9][a-z0-9-]{0,100}$/.test(slug));
   const offer = [product?.offers].flat().find((node) => node?.priceCurrency === 'INR' && money(node.price));
   const selling = money(offer?.price);
   const regular = money([offer?.priceSpecification].flat().find((node) =>
     node?.priceCurrency === 'INR' && /(?:^|\/)ListPrice$/.test(node?.priceType || ''))?.price);
   const paths = nodes.find((node) => typeIs(node, 'BreadcrumbList'))?.itemListElement;
-  const categoryTerms = (Array.isArray(paths) ? paths : []).flatMap((node) => {
-    const url = httpsUrl(node?.item?.['@id'] || node?.item);
+  const breadcrumbs = (Array.isArray(paths) ? paths : []).map((node) => ({
+    href: node?.item?.['@id'] || node?.item, label: node?.item?.name || node?.name,
+  }));
+  const parseCategory = ({ href, label }) => {
+    const url = httpsUrl(href);
     const path = url?.pathname.match(/^\/product-category\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+)\/?$/i)?.[1];
-    const name = clean(node?.item?.name || node?.name);
+    const name = clean(label);
     return url?.origin === SUPPLIER && path && name ? [{ name, slug: path.split('/').at(-1) }] : [];
-  }).slice(0, 6);
+  };
+  const structuredCategories = breadcrumbs.flatMap(parseCategory);
+  const categoryTerms = (structuredCategories.length ? structuredCategories : $('.woocommerce-breadcrumb a[href]')
+    .toArray().flatMap((node) => parseCategory({ href: $(node).attr('href'), label: $(node).text() }))).slice(0, 6);
   const categories = categoryTerms.map(({ name }) => name);
   const specs = $('.woocommerce-product-attributes tr').toArray().slice(0, 24).map((row) => ({
     label: clean($(row).find('th').text(), 80), value: clean($(row).find('td').text()),
@@ -227,7 +256,8 @@ export function parseProduct(html, requested) {
     }
   }
   const brand = clean(product?.brand?.name || (typeof product?.brand === 'string' ? product.brand : '') ||
-    $('.product_meta a[rel=tag][href*="/product-brand/"]').first().text()) || null;
+    $('.product_meta a[rel=tag][href*="/product-brand/"]').first().text() ||
+    specs.find(({ label }) => /^brand$/i.test(label))?.value) || null;
   const rawImages = [
     ...$('.woocommerce-product-gallery__image a[href]').map((_, node) => $(node).attr('href')).get(),
     ...[product?.image].flat().map((item) => item?.url || item?.contentUrl || item),
@@ -236,6 +266,7 @@ export function parseProduct(html, requested) {
   const availability = offer?.availability?.match(/\/(InStock|OutOfStock|BackOrder|PreOrder|Discontinued)$/)?.[1] || null;
   return {
     id, canonical, key: id ? `wc:${id}` : canonical, name, brand, categories, categoryTerms,
+    categorySlugs: termsFromClass('product_cat-'), tags: termsFromClass('product_tag-'),
     description: clean(product?.description || $('.woocommerce-Tabs-panel--description').text() ||
       $('.woocommerce-product-details__short-description').text(), 4000),
     sku: clean(product?.sku || $('.product_meta .sku').first().text(), 150) || null,
