@@ -4,6 +4,7 @@ import { products, categories, brands, productAddons, addons } from '@/lib/db/sc
 import { eq, or, and } from 'drizzle-orm';
 
 import { resolveAddonPricing } from '@/lib/addon-utils';
+import { publicProductSpecifications } from '@/lib/public-product-specs';
 
 export async function GET(request, { params }) {
   try {
@@ -82,6 +83,7 @@ export async function GET(request, { params }) {
     return NextResponse.json({
       product: {
         ...product,
+        specifications: publicProductSpecifications(product.specifications),
         brand: product.brand || product.brandName || null,
         isOutOfStock: isUnavailable,
         addons: resolvedAddons || [],

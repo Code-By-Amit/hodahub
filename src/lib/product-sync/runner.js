@@ -229,13 +229,15 @@ async function manualCandidates(product) {
   return rows(db, sql`
     SELECT p.id, p.name, coalesce(b.name, p.brand) AS brand, p.images, p.specifications, p.product_link AS "productLink"
     FROM products p LEFT JOIN brands b ON b.id = p.brand_id
-    WHERE position(${`/product/${slug}`} in lower(p.product_link)) > 0
+    WHERE NOT EXISTS (
+      SELECT 1 FROM product_sync_sources s WHERE s.source = ${SOURCE} AND s.product_id = p.id
+    ) AND (position(${`/product/${slug}`} in lower(p.product_link)) > 0
       OR regexp_replace(lower(p.name), '[^a-z0-9]', '', 'g') LIKE ${`${stem}%`}
       OR cardinality(ARRAY(SELECT x FROM unnest(p.images) x WHERE split_part(x, '?', 1) IN (
         SELECT value FROM jsonb_array_elements_text(${staging(product.images)}::jsonb)
       ))) > 0
       OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(${staging(tokens)}::jsonb) v
-        WHERE regexp_replace(lower(p.specifications::text), '[^a-z0-9]', '', 'g') LIKE '%' || v.value || '%')
+        WHERE regexp_replace(lower(p.specifications::text), '[^a-z0-9]', '', 'g') LIKE '%' || v.value || '%'))
     ORDER BY (position(${`/product/${slug}`} in lower(p.product_link)) > 0) DESC NULLS LAST, p.id LIMIT 101
   `);
 }
@@ -320,10 +322,7 @@ async function prepare(entry, job, config, preloaded, catalog, prepared) {
       ...(pendingCategory ? { catalogCategoryPending: true } : {}),
     } };
   }
-  const inBatch = prepared.filter(({ draft }) => draft).map(({ draft }) => ({
-    id: draft.id, name: draft.name, brand: draft.brand, images: draft.images, specifications: draft.specs, productLink: draft.link,
-  }));
-  const match = matchManualProduct(product, [...candidates, ...inBatch]);
+  const match = matchManualProduct(product, candidates);
   if (candidates.length > 100) return failure(entry, 'Too many potential matches. Narrow the supplier product identity before retrying.', false);
   if (match.match && !prepared.some((item) => item.linkId === match.match.id)) {
     const [linked] = await rows(db, sql`

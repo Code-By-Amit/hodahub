@@ -1,3 +1,4 @@
+import { publicProductSpecifications } from '@/lib/public-product-specs';
 import { db } from '@/lib/db';
 import { products, categories, brands, productAddons, orders, orderItems } from '@/lib/db/schema';
 import { eq, desc, asc, ilike, and, gte, lte, gt, sql, or, inArray, ne } from 'drizzle-orm';
@@ -238,9 +239,10 @@ export const productService = {
     ]);
 
     const sanitizedProducts = productList.map((p) => {
-      const { productLink, ...rest } = p;
+      const { productLink, specifications, ...rest } = p;
       return {
         ...rest,
+        specifications: publicProductSpecifications(specifications),
         brand: p.brand || p.brandName || null,
       };
     });
