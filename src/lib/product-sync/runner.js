@@ -210,9 +210,11 @@ async function prepare(entry, job, config, preloaded, catalog, prepared) {
   const possible = match.candidates?.length ? match.candidates : match.match ? [match.match.id] : [];
   if (possible.length) return { ...base, outcome: 'duplicate', candidates: possible, reason: 'Existing products require review.' };
   if (!product.selling) return failure(entry, 'No unambiguous INR selling price was found.', false);
-  if (!product.images.length) return failure(entry, 'No supported supplier image URL was found.');
+  const storeDirectImages = !job.dry_run && config.direct;
+  if (!storeDirectImages && !product.images.length) return failure(entry, 'No supported supplier image URL was found.');
   if (!config.direct && !config.copy && !job.dry_run) return failure(entry, 'Supplier image delivery is disabled.');
   const taxonomy = planProductTaxonomy(product, catalog, config.fallbackCategory, prepared);
+  const directImages = storeDirectImages ? product.images : [];
   const draft = {
     id: randomUUID(), name: product.name,
     slug: `${product.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 160) || 'watch'}-${fingerprint(product.key).slice(0, 16)}`,
@@ -223,11 +225,11 @@ async function prepare(entry, job, config, preloaded, catalog, prepared) {
     specs: [...product.specs, ...[
       { label: 'SKU', value: product.sku }, { label: 'Model number', value: product.model },
     ].filter(({ value }) => value)].slice(0, 26),
-    images: [],
+    images: directImages,
   };
   const addonLinks = job.include_boxes ? planBoxLinks(product, draft.id, catalog.addons, prepared) : [];
-  // Validate the draft now; image work is processed individually so the job can checkpoint.
-  return { ...base, outcome: job.dry_run ? 'planned' : 'imported', draft, taxonomy, addonLinks };
+  return { ...base, outcome: job.dry_run ? 'planned' : 'imported', draft, taxonomy, addonLinks,
+    ...(directImages.length ? { imageCounts: { externalImages: directImages.length } } : {}) };
 }
 
 async function prepareImages(result, job, config, read, deadline, prepared) {
@@ -382,7 +384,7 @@ async function processEntries(job, config, entries, read, deadline) {
       const next = entries[index + 1];
       preloaded = next && Date.now() + 6500 < deadline ? preloadProduct(next, read) : null;
       let item = await prepare(entry, job, config, current, catalog, prepared);
-      if (item.draft) {
+      if (item.draft && (job.dry_run || !config.direct)) {
         if (!imagePhase) {
           await patchJob(db, job, { phase: 'processing_images' });
           imagePhase = true;

@@ -289,22 +289,26 @@ test('isolates transient failures, retries only eligible entries, and refuses mi
   assert.equal((await report(result.job.id, 1)).retryable, 0);
 });
 
-test('imports with admin-selected supplier images and preserves that choice for a retry', async () => {
+test('stores admin-approved supplier image URLs without fetching them, including on retry', async () => {
   const noServerImageMode = { ...config, direct: false, copy: false };
   const items = { tidal: product('tidal', 553), alpine: product('alpine', 554) };
+  const pageReadsOnly = read => (address, kind) => {
+    assert.ok(kind !== 'image' && kind !== 'embed', 'Direct imports only fetch catalog pages');
+    return read(address, kind);
+  };
   const first = await run('start', { ...start, useSupplierImages: true },
-    catalog(items, new Set(['alpine'])), noServerImageMode);
+    pageReadsOnly(catalog(items, new Set(['alpine']))), noServerImageMode);
   assert.equal(first.job.dryRun, false);
   assert.equal(first.job.counts.imported, 1);
   assert.equal(first.job.counts.externalImages, 1);
   assert.equal(first.retryable, 1);
-  const retried = await run('retry', { jobId: first.job.id }, catalog(items), noServerImageMode);
+  const retried = await run('retry', { jobId: first.job.id }, pageReadsOnly(catalog(items)), noServerImageMode);
   assert.equal(retried.job.counts.imported, 1);
   const [draft] = (await pg.query('SELECT images, is_active FROM products WHERE product_link = $1', [url('alpine')])).rows;
   assert.deepEqual(draft, { images: [gallery.replace('fixture', 'alpine')], is_active: false });
 });
 
-test('preloads the next product while preserving ordered source matching and image writes', async () => {
+test('preloads the next product while preserving ordered source matching', async () => {
   const first = url('pipeline-first');
   const second = url('pipeline-second');
   let nextStarted = false;
@@ -312,15 +316,29 @@ test('preloads the next product while preserving ordered source matching and ima
     'pipeline-first': product('pipeline-first', 9001),
     'pipeline-second': product('pipeline-second', 9001),
   });
-  const result = await run('start', start, async (address, kind) => {
+  const result = await run('start', { ...start, dryRun: true }, async (address, kind) => {
     if (address === first) await delay(30);
     if (address === second) nextStarted = true;
     if (address === gallery.replace('fixture', 'pipeline-first')) assert.equal(nextStarted, true);
     return read(address, kind);
   });
-  assert.equal(result.job.counts.imported, 1);
+  assert.equal(result.job.counts.planned, 1);
   assert.equal(result.job.counts.skipped, 1);
   assert.equal((await pg.query('SELECT count(*)::int AS n FROM products WHERE product_link = $1', [second])).rows[0].n, 0);
+});
+
+test('direct imports can save a draft for manual review when no permitted image URL is available', async () => {
+  const slug = 'manual-photo-review';
+  const read = catalog({
+    [slug]: product(slug, 9002).replace(gallery.replace('fixture', slug), 'https://example.test/unapproved.jpg'),
+  });
+  const result = await run('start', start, (address, kind) => {
+    assert.ok(kind !== 'image' && kind !== 'embed');
+    return read(address, kind);
+  });
+  assert.equal(result.job.counts.imported, 1);
+  const [draft] = (await pg.query('SELECT images, is_active FROM products WHERE product_link = $1', [url(slug)])).rows;
+  assert.deepEqual(draft, { images: [], is_active: false });
 });
 
 test('warns at 350 MB, stops before 400 MB, and fails closed when measurement is unavailable', async () => {

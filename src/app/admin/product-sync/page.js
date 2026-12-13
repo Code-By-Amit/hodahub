@@ -27,7 +27,7 @@ const productMetrics = [
   ['duplicate', 'Possible duplicates'], ['failed', 'Failed'], ['unavailable', 'Supplier unavailable'],
 ];
 const imageMetrics = [
-  ['externalImages', 'Direct images verified'], ['reusedCloudinary', 'Cloudinary images reused'],
+  ['externalImages', 'Direct image URLs'], ['reusedCloudinary', 'Cloudinary images reused'],
   ['uploadedImages', 'Cloudinary uploads'], ['boxOptions', 'Box options found'], ['linkedBoxes', 'Box links prepared'],
 ];
 const creationMetrics = [

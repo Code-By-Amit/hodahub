@@ -13,7 +13,7 @@ HodaHub runs on Next.js and Supabase PostgreSQL. Product sync uses the existing 
 
 Defaults in [.env.example](../.env.example) include 100 products per batch, a 600 ms supplier request interval, and 30-day report retention. Worker execution yields earlier when a time slice ends. Confirm the plan limit in the Supabase dashboard before changing `PRODUCT_SYNC_QUOTA_MB`.
 
-The worker preloads the next product page and database matches while verifying images for the current product. Draft decisions and database writes follow the original product order. `PRODUCT_SYNC_IMAGE_CONCURRENCY` accepts 1–4 and defaults to two. Concurrent downloads share the supplier request interval. A rate limit response pauses new supplier requests for the remaining slice and defers the next claim according to `Retry-After`.
+The worker preloads the next product page and database matches while preparing the current product. Draft decisions and database writes follow the original product order. `PRODUCT_SYNC_IMAGE_CONCURRENCY` accepts 1–4 and defaults to two for image downloads in copy and preview modes. Concurrent downloads share the supplier request interval. A rate limit response pauses new supplier requests for the remaining slice and defers the next claim according to `Retry-After`.
 
 ## How records are mapped
 
@@ -22,7 +22,7 @@ The worker preloads the next product page and database matches while verifying i
 - The first import copies observed details. Later syncs change supplier metadata only. They preserve local titles, descriptions, category, prices, inventory, images, and add-ons. Missing sitemap items are left alone. The source panel shows the latest observed price, availability, and box options.
 - A new draft reuses matching local categories and brands. For an unmatched published category, the importer creates the missing breadcrumb path and links the deepest category. It creates a published brand once, then reuses it. Missing brand data leaves the draft unbranded. Ambiguous local matches appear as retryable report entries for admin review.
 - WooCommerce variants and attributes are captured as supplier metadata where published. The shop has no variant inventory model. Explicitly priced optional boxes from the supplier's `tk_box` markup reuse an existing active add-on or create one from a stable supplier ID. An included normal box stays included. Unpriced descriptions do not become paid options.
-- Images are limited to validated, public URLs on the known supplier and CDN paths. Redirects and private-network destinations are rejected. Images can be embedded directly, or copied as WebP with reuse by content hash and a deterministic Cloudinary asset ID. A supplier-hosted image can change or disappear after validation.
+- Direct imports save the permitted image URLs parsed from each product page in gallery order. A product page with no permitted image links creates a draft with an empty gallery for manual review. Cloudinary copy mode downloads, verifies and converts images to WebP with reuse by content hash and a deterministic asset ID.
 
 ## Storage and execution
 
