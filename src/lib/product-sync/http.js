@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { ApiResponse } from '@/lib/route-handler';
-import { SyncError } from './config.js';
+import { SyncError, syncContinuationUrl } from './config.js';
 import { runProductSync } from './runner.js';
 
 export function withSyncErrors(handler) {
@@ -20,9 +20,12 @@ export function queueWorker() {
       const { state } = await runProductSync();
       if (state !== 'checkpointed' || process.env.VERCEL_ENV !== 'production' ||
         process.env.PRODUCT_SYNC_CHAIN_WORKERS === 'false' || !process.env.CRON_SECRET) return;
-      const origin = new URL(process.env.NEXT_PUBLIC_APP_URL);
-      if (origin.protocol !== 'https:' || origin.username || origin.password) return;
-      const response = await fetch(new URL('/api/cron/product-sync', origin), {
+      const endpoint = syncContinuationUrl(process.env.NEXT_PUBLIC_APP_URL);
+      if (!endpoint) {
+        console.warn('Product sync continuation needs a valid HTTPS app URL.');
+        return;
+      }
+      const response = await fetch(endpoint, {
         method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(4500),
         headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
       });

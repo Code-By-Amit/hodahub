@@ -145,8 +145,7 @@ export default function ProductSyncPage() {
         setReportPage(1);
         setReportId(result.id);
       }
-      toast.success(payload.action === 'stop' ? 'Stop requested.'
-        : payload.dryRun ? 'Dry run has started.' : 'Product synchronization has started.');
+      toast.success(payload.action === 'stop' ? 'Stop requested.' : 'Product synchronization has started.');
       refresh();
     },
     onError: (error) => { toast.error(error.message); refresh(); },
@@ -158,9 +157,8 @@ export default function ProductSyncPage() {
   });
   const storage = data?.storage;
   const ready = data?.ready && storage?.state && storage.state !== 'stop';
-  const previewing = confirm?.type === 'preview';
-  const starting = previewing || confirm?.type === 'start';
-  const needsImageSelection = !previewing && !data?.imageEnabled;
+  const starting = confirm?.type === 'start';
+  const needsImageSelection = !data?.imageEnabled;
   const job = reportData?.job;
   const activeCounts = active?.counts || {};
   const percent = active?.totalKnown && activeCounts.discovered
@@ -179,9 +177,6 @@ export default function ProductSyncPage() {
           {active && <ActionButton size="md" variant="danger" disabled={active.stopRequested} onClick={() => setConfirm({ type: 'stop', id: active.id })}>
             {active.stopRequested ? 'Stopping…' : 'Stop Sync'}
           </ActionButton>}
-          <ActionButton size="md" disabled={!ready || Boolean(active)} onClick={() => setConfirm({ type: 'preview' })}>
-            Dry run
-          </ActionButton>
           <ActionButton size="md" variant="primary" icon={<RefreshCw className="h-4 w-4" />}
             disabled={!ready || Boolean(active)} onClick={() => {
               setUseSupplierImages(false);
@@ -254,9 +249,9 @@ export default function ProductSyncPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Status status={job.status} />
-              {['interrupted', 'storage_limit', 'cancelled'].includes(job.status) &&
+              {!job.dryRun && ['interrupted', 'storage_limit', 'cancelled'].includes(job.status) &&
                 <ActionButton disabled={!ready || Boolean(active)} onClick={() => setConfirm({ type: 'resume', id: job.id })}>Resume</ActionButton>}
-              {reportData.retryable > 0 && <ActionButton disabled={!ready || Boolean(active)}
+              {!job.dryRun && reportData.retryable > 0 && <ActionButton disabled={!ready || Boolean(active)}
                 onClick={() => setConfirm({ type: 'retry', id: job.id })}>Retry failed ({reportData.retryable})</ActionButton>}
             </div>
           </div>
@@ -361,10 +356,10 @@ export default function ProductSyncPage() {
       )}
 
       <Modal isOpen={starting} onClose={() => !action.isPending && setConfirm(null)}
-        title={previewing ? 'Preview Product Sync' : 'Confirm Product Synchronization'} size="md">
+        title="Confirm Product Synchronization" size="md">
         <div className="space-y-3 text-sm text-warm-700">
-          <p>{previewing ? 'Check up to eight supplier products and see which drafts and box options the import would create.' : confirmMessage}</p>
-          {!previewing && <p className="text-xs text-warm-600">New products are saved as drafts, together with any missing categories, brands, and selected box options.</p>}
+          <p>{confirmMessage}</p>
+          <p className="text-xs text-warm-600">New products are saved as drafts, together with any missing categories, brands, and selected box options.</p>
           {needsImageSelection && <label className="flex items-start gap-2 rounded-lg border border-warm-200 p-3 text-xs">
             <input type="checkbox" checked={useSupplierImages} disabled={action.isPending}
               onChange={(event) => setUseSupplierImages(event.target.checked)} />
@@ -376,9 +371,9 @@ export default function ProductSyncPage() {
             <ActionButton size="md" disabled={action.isPending} onClick={() => setConfirm(null)}>Cancel</ActionButton>
             <ActionButton size="md" variant="primary" loading={action.isPending}
               disabled={!ready || Boolean(active) || needsImageSelection && !useSupplierImages}
-              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: previewing, includeBoxes,
+              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: false, includeBoxes,
                 useSupplierImages: needsImageSelection && useSupplierImages })}>
-              {previewing ? 'Start dry run' : 'Start import'}
+              Start import
             </ActionButton>
           </div>
         </div>

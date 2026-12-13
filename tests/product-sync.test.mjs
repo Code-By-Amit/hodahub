@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
-import { storageResult, syncConfig } from '../src/lib/product-sync/config.js';
+import { storageResult, syncConfig, syncContinuationUrl } from '../src/lib/product-sync/config.js';
 import { resolveImages } from '../src/lib/product-sync/images.js';
 import { matchManualProduct } from '../src/lib/product-sync/matching.js';
 import { imageUrl, parseProduct, productUrl, SITEMAP, supplierReader } from '../src/lib/product-sync/supplier.js';
@@ -149,6 +149,16 @@ test('validates image bytes, reuses direct URLs and deduplicates Cloudinary uplo
   assert.equal(hotlinkFallback.counts.uploadedImages, 1);
 });
 
+test('worker continuation targets HodaHub HTTPS directly and rejects unsafe origins', () => {
+  for (const appUrl of ['http://hodahub.in', 'https://hodahub.in', 'https://www.hodahub.in']) {
+    assert.equal(syncContinuationUrl(appUrl)?.href, 'https://www.hodahub.in/api/cron/product-sync');
+  }
+  assert.equal(syncContinuationUrl('https://example.test')?.href, 'https://example.test/api/cron/product-sync');
+  for (const appUrl of [undefined, 'invalid', 'http://example.test', 'https://user:password@hodahub.in']) {
+    assert.equal(syncContinuationUrl(appUrl), null);
+  }
+});
+
 test('runs dry-run, import, repeat, new stock and price refresh against isolated PostgreSQL', async () => {
   const first = { alpha: product('alpha', 1, { name: 'Alpha stainless watch' }) };
   const dryOnly = { ...config, direct: false, copy: false };
@@ -159,6 +169,8 @@ test('runs dry-run, import, repeat, new stock and price refresh against isolated
   assert.equal(dry.job.status, 'completed');
   assert.equal(dry.job.counts.planned, 1);
   assert.equal((await pg.query('SELECT count(*)::int AS n FROM products')).rows[0].n, 0);
+  await assert.rejects(startJob(admin, 'resume', { jobId: dry.job.id }, dryOnly), /Use Sync Products/);
+  await assert.rejects(startJob(admin, 'retry', { jobId: dry.job.id }, dryOnly), /Use Sync Products/);
   const imported = await run('start', start, catalog(first));
   assert.equal(imported.job.status, 'completed');
   assert.equal(imported.job.counts.imported, 1);

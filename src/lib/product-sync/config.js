@@ -41,6 +41,17 @@ export function syncConfig() {
   };
 }
 
+export function syncContinuationUrl(appUrl) {
+  if (!appUrl || !URL.canParse(appUrl)) return null;
+  const origin = new URL(appUrl);
+  if (origin.username || origin.password || !['http:', 'https:'].includes(origin.protocol)) return null;
+  if (!origin.port && ['hodahub.in', 'www.hodahub.in'].includes(origin.hostname)) {
+    origin.protocol = 'https:';
+    origin.hostname = 'www.hodahub.in';
+  }
+  return origin.protocol === 'https:' ? new URL('/api/cron/product-sync', origin) : null;
+}
+
 export function storageResult(bytes, config) {
   if (!Number.isSafeInteger(bytes) || bytes <= 0) {
     throw new SyncError('PostgreSQL storage could not be measured reliably.', 503);

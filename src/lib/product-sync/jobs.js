@@ -29,6 +29,7 @@ export async function startJob(user, action, input, config = syncConfig()) {
     if (active) throw new SyncError('A product synchronization is already active.', 409);
     const [previous] = input.jobId ? await rows(tx, sql`SELECT * FROM product_sync_jobs WHERE id = ${input.jobId}`) : [];
     if (action !== 'start' && !previous) throw new SyncError('Synchronization report not found.', 404);
+    if (previous?.dry_run) throw new SyncError('Use Sync Products to start an import from the catalog.', 409);
     const dryRun = previous?.dry_run ?? input.dryRun;
     const useSupplierImages = !dryRun && (previous ? previous.cursor?.useSupplierImages : input.useSupplierImages) === true;
     if (!dryRun && !useSupplierImages && !config.direct && !config.copy) {
