@@ -392,7 +392,7 @@ async function writeProducts(tx, prepared) {
     INSERT INTO products (id, name, slug, description, price, discount_price, category_id, brand, brand_id,
       stock, is_out_of_stock, images, is_active, show_on_home, is_best_seller, cod_available, specifications, product_link)
     SELECT id, name, slug, description, price, discount, "categoryId", brand, "brandId",
-      CASE WHEN active THEN ${DEFAULT_STOCK} ELSE 0 END, NOT active, images, active, false, false, false, specs, link
+      CASE WHEN active THEN ${DEFAULT_STOCK} ELSE 0 END, NOT active, images, active, false, false, active, specs, link
     FROM jsonb_to_recordset(${staging(drafts)}::jsonb) AS x(id uuid, name text, slug text, description text,
       price numeric, discount numeric, "categoryId" uuid, brand text, "brandId" uuid, images text[], specs jsonb, link text, active boolean)
   `);

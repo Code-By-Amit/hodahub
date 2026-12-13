@@ -550,7 +550,7 @@ test('full local catalog resumes pagination, repairs linked imports, and publish
   assert.equal(result.counts.matched, 1);
   assert.equal(result.totalKnown, true);
   assert.equal(calls.filter((address) => address === sunglasses).length, 1);
-  const records = (await pg.query(`SELECT p.id, p.slug, p.product_link, p.is_active, p.stock, p.show_on_home, p.is_best_seller,
+  const records = (await pg.query(`SELECT p.id, p.slug, p.product_link, p.is_active, p.stock, p.show_on_home, p.is_best_seller, p.cod_available,
     c.slug AS category, b.slug AS brand FROM products p JOIN categories c ON c.id = p.category_id
     LEFT JOIN brands b ON b.id = p.brand_id WHERE p.product_link LIKE '%/full-catalog-%'`)).rows;
   assert.equal(records.length, 8);
@@ -565,6 +565,7 @@ test('full local catalog resumes pagination, repairs linked imports, and publish
   assert.deepEqual([byLink.get(url(manual)).stock, byLink.get(url(manual)).is_active, byLink.get(url(manual)).category], [3, false, 'watches']);
   assert.deepEqual([byLink.get(url(active)).stock, byLink.get(url(active)).show_on_home, byLink.get(url(active)).is_best_seller],
     [7, false, true]);
+  for (const item of [man, woman, glasses, belt, bag]) assert.equal(byLink.get(url(item)).cod_available, true);
   await pg.query(`UPDATE products SET is_active = false, stock = 5 WHERE id = $1`, [original.id]);
   const repeats = await startJob(admin, 'start', input, config);
   await runProductSync({ config, read, localWorker: true });

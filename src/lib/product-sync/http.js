@@ -3,6 +3,8 @@ import { ApiResponse } from '@/lib/route-handler';
 import { SyncError, syncContinuationUrl } from './config.js';
 import { runProductSync } from './runner.js';
 
+export const canRunLocalWorker = process.env.NODE_ENV === 'development';
+
 export function withSyncErrors(handler) {
   return async (context) => {
     try {
@@ -17,7 +19,7 @@ export function withSyncErrors(handler) {
 export function queueWorker() {
   after(async () => {
     try {
-      const { state } = await runProductSync();
+      const { state } = await runProductSync({ localWorker: canRunLocalWorker });
       if (state !== 'checkpointed' || process.env.VERCEL_ENV !== 'production' ||
         process.env.PRODUCT_SYNC_CHAIN_WORKERS === 'false' || !process.env.CRON_SECRET) return;
       const endpoint = syncContinuationUrl(process.env.NEXT_PUBLIC_APP_URL);

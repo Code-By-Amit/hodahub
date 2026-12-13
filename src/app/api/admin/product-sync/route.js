@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ApiResponse, routeHandler } from '@/lib/route-handler';
 import { dashboard, startJob, stopJob, supplierProducts } from '@/lib/product-sync/jobs';
-import { queueWorker, withSyncErrors } from '@/lib/product-sync/http';
+import { canRunLocalWorker, queueWorker, withSyncErrors } from '@/lib/product-sync/http';
 import { measureStorage } from '@/lib/product-sync/storage';
 import { syncConfig } from '@/lib/product-sync/config';
 
@@ -12,7 +12,7 @@ const jobId = z.uuid();
 const actions = z.discriminatedUnion('action', [
   z.object({ action: z.literal('start'), confirmed: z.literal(true), dryRun: z.literal(false).default(false),
     includeBoxes: z.boolean().default(true),
-    localOnly: z.boolean().default(true), useSupplierImages: z.boolean().optional() }),
+    localOnly: z.boolean().default(false), useSupplierImages: z.boolean().optional() }),
   z.object({ action: z.literal('stop'), jobId }),
   z.object({ action: z.literal('resume'), jobId }),
   z.object({ action: z.literal('retry'), jobId }),
@@ -28,7 +28,7 @@ export const GET = routeHandler({
   handler: withSyncErrors(async ({ query }) => {
     if (query.view === 'storage') return ApiResponse.success(await measureStorage(syncConfig()));
     if (query.view === 'products') return ApiResponse.success(await supplierProducts(query.page));
-    return ApiResponse.success(await dashboard(query.page));
+    return ApiResponse.success({ ...await dashboard(query.page), canRunLocalWorker });
   }),
 });
 
@@ -43,7 +43,7 @@ export const POST = routeHandler({
       return ApiResponse.success({ accepted: true }, 202);
     }
     const job = await startJob(user, data.action, { ...data, fullCatalog: data.action === 'start' });
-    if (!job.localOnly) queueWorker();
+    if (!job.localOnly || canRunLocalWorker) queueWorker();
     return ApiResponse.success(job, 202);
   }),
 });
