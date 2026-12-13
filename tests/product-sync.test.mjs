@@ -487,8 +487,10 @@ test('resolves a corroborated supplier brand tag once and ignores generic classi
 
 test('full local catalog resumes pagination, repairs linked imports, and publishes with safe homepage defaults', async () => {
   const old = 'full-catalog-existing';
-  await run('start', start, catalog({ [old]: product(old, 9010, { brand: null }) }));
+  const active = 'full-catalog-previously-published';
+  await run('start', start, catalog({ [old]: product(old, 9010, { brand: null }), [active]: product(active, 9017) }));
   const [original] = (await pg.query('SELECT id FROM products WHERE product_link = $1', [url(old)])).rows;
+  await pg.query('UPDATE products SET is_active=true, stock=7, is_out_of_stock=false, show_on_home=true, is_best_seller=true WHERE product_link=$1', [url(active)]);
   await pg.query(`INSERT INTO categories (name, slug) VALUES ('Sunglasses', 'sunglasses'), ('Women''s Bags Collection', 'women-s-bags-collection') ON CONFLICT DO NOTHING`);
   const glasses = 'full-catalog-special-sunglasses';
   const belt = 'full-catalog-special-belt';
@@ -502,7 +504,7 @@ test('full local catalog resumes pagination, repairs linked imports, and publish
     [old, [9010, 'mens-watch-2', 'catalog-optics']], [glasses, [9011, 'premium-sunglasses', 'catalog-optics']],
     [belt, [9012, 'belts', 'catalog-leather']], [woman, [9013, 'ladies-watch', 'catalog-optics']],
     [man, [9014, 'mens-watch-2', 'catalog-optics']], [bag, [9015, 'handbags', 'catalog-leather']],
-    [manual, [9016, 'handbags', 'catalog-leather']],
+    [manual, [9016, 'handbags', 'catalog-leather']], [active, [9017, 'mens-watch-2', 'catalog-optics']],
   ]);
   const [sunglasses, belts, ladies, men, shop] = CATALOG_ARCHIVES;
   const secondPage = `${sunglasses}page/2/`;
@@ -551,7 +553,7 @@ test('full local catalog resumes pagination, repairs linked imports, and publish
   const records = (await pg.query(`SELECT p.id, p.slug, p.product_link, p.is_active, p.stock, p.show_on_home, p.is_best_seller,
     c.slug AS category, b.slug AS brand FROM products p JOIN categories c ON c.id = p.category_id
     LEFT JOIN brands b ON b.id = p.brand_id WHERE p.product_link LIKE '%/full-catalog-%'`)).rows;
-  assert.equal(records.length, 7);
+  assert.equal(records.length, 8);
   const byLink = new Map(records.map((row) => [row.product_link, row]));
   assert.equal(byLink.get(url(old)).id, original.id);
   for (const [item, category] of [[old, 'men-s-watch'], [man, 'men-s-watch'], [woman, 'ladies-watch'],
@@ -561,6 +563,8 @@ test('full local catalog resumes pagination, repairs linked imports, and publish
       [true, 10, false, false, category, item === belt || item === bag ? 'catalog-leather' : 'catalog-optics']);
   }
   assert.deepEqual([byLink.get(url(manual)).stock, byLink.get(url(manual)).is_active, byLink.get(url(manual)).category], [3, false, 'watches']);
+  assert.deepEqual([byLink.get(url(active)).stock, byLink.get(url(active)).show_on_home, byLink.get(url(active)).is_best_seller],
+    [7, false, true]);
   await pg.query(`UPDATE products SET is_active = false, stock = 5 WHERE id = $1`, [original.id]);
   const repeats = await startJob(admin, 'start', input, config);
   await runProductSync({ config, read, localWorker: true });

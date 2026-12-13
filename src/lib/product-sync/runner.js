@@ -131,21 +131,26 @@ async function stageExistingImports(job, config) {
         AND (NOT (s.snapshot ? 'catalogPublished') OR s.snapshot ? 'catalogCategoryPending' OR p.brand_id IS NULL)
       ORDER BY s.source_key LIMIT ${config.batch}
     `);
-    const activated = items.length ? await rows(tx, sql`
-      UPDATE products p SET stock = CASE WHEN p.stock = 0 THEN ${DEFAULT_STOCK} ELSE p.stock END,
-        is_out_of_stock = false, is_active = true, show_on_home = false
-      FROM product_sync_sources s
-      WHERE p.id = s.product_id AND NOT p.is_active AND s.source = ${SOURCE} AND s.origin = 'imported'
-        AND NOT (s.snapshot ? 'catalogPublished')
-        AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${staging(items.map(({ source_key }) => source_key))}::jsonb))
-      RETURNING p.id
+    const sourceKeys = staging(items.map(({ source_key }) => source_key));
+    const published = items.length ? await rows(tx, sql`
+      WITH unpublished AS (
+        SELECT p.id, p.is_active FROM products p JOIN product_sync_sources s ON s.product_id = p.id
+        WHERE (NOT p.is_active OR p.show_on_home) AND s.source = ${SOURCE} AND s.origin = 'imported'
+          AND NOT (s.snapshot ? 'catalogPublished')
+          AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${sourceKeys}::jsonb))
+        FOR UPDATE OF p
+      )
+      UPDATE products p SET stock = CASE WHEN NOT u.is_active AND p.stock = 0 THEN ${DEFAULT_STOCK} ELSE p.stock END,
+        is_out_of_stock = u.is_active AND p.is_out_of_stock, is_active = true, show_on_home = false
+      FROM unpublished u WHERE p.id = u.id RETURNING p.id, NOT u.is_active AS activated
     `) : [];
+    const activated = published.filter((item) => item.activated);
     if (items.length) await tx.execute(sql`
       UPDATE product_sync_sources s SET snapshot = s.snapshot || jsonb_build_object('catalogPublished', true)
         || CASE WHEN s.product_id::text IN (SELECT value FROM jsonb_array_elements_text(${staging(activated.map(({ id }) => id))}::jsonb))
           THEN '{"catalogCategoryPending":true}'::jsonb ELSE '{}'::jsonb END
       WHERE s.source = ${SOURCE} AND s.origin = 'imported' AND NOT (s.snapshot ? 'catalogPublished')
-        AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${staging(items.map(({ source_key }) => source_key))}::jsonb))
+        AND s.source_key IN (SELECT value FROM jsonb_array_elements_text(${sourceKeys}::jsonb))
     `);
     const added = await queueCatalogProducts(tx, job.id, items.map(({ url }) => url));
     return {
