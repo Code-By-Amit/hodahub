@@ -49,50 +49,60 @@ async function cloudinaryUpload(webp, hash, deadline) {
   }
 }
 
+async function prepareImage(url, read, config) {
+  if (config.direct) {
+    try {
+      return { url, direct: true, webp: await verifiedImage(await read(url, 'embed')) };
+    } catch (error) {
+      if (error.retryAfter || (!config.copy && error.status === 503)) throw error;
+    }
+  }
+  if (!config.copy) return null;
+  try {
+    return { url, direct: false, webp: await verifiedImage(await read(url, 'image')) };
+  } catch (error) {
+    if (error.retryAfter || error.status === 503) throw error;
+    return null;
+  }
+}
+
 export async function resolveImages({ urls, read, config, dryRun, lookupHash, deadline, upload = cloudinaryUpload }) {
   const images = [];
   const assets = new Map();
   const counts = { externalImages: 0, reusedCloudinary: 0, uploadedImages: 0, plannedUploads: 0 };
   const hashes = new Set();
-  for (const url of urls) {
-    let webp;
-    let direct = config.direct;
-    if (!direct && !config.copy) continue;
-    if (direct) {
-      try {
-        webp = await verifiedImage(await read(url, 'embed'));
-      } catch (error) {
-        if (error.retryAfter) throw error;
-        direct = false;
-        if (!config.copy && error.status === 503) throw error;
+  const concurrency = config.imageConcurrency ?? 2;
+  for (let offset = 0; offset < urls.length; offset += concurrency) {
+    // Wait for in-flight requests before releasing the worker lease on a supplier pause.
+    const group = await Promise.allSettled(urls.slice(offset, offset + concurrency)
+      .map(url => prepareImage(url, read, config)));
+    const failures = group.filter(result => result.status === 'rejected').map(result => result.reason);
+    const failure = failures.reduce((selected, error) =>
+      !selected || (error.retryAfter || 0) > (selected.retryAfter || 0) ? error : selected, null);
+    if (failure) throw failure;
+    for (const { value } of group) {
+      if (!value) continue;
+      const { url, direct, webp } = value;
+      const hash = createHash('sha256').update(webp).digest('hex');
+      if (hashes.has(hash)) continue;
+      hashes.add(hash);
+      if (direct) {
+        images.push(url);
+        counts.externalImages++;
+        continue;
       }
-    }
-    if (!webp && !config.copy) continue;
-    try {
-      webp ||= await verifiedImage(await read(url, 'image'));
-    } catch (error) {
-      if (error.retryAfter || error.status === 503) throw error;
-      continue;
-    }
-    const hash = createHash('sha256').update(webp).digest('hex');
-    if (hashes.has(hash)) continue;
-    hashes.add(hash);
-    if (direct) {
-      images.push(url);
-      counts.externalImages++;
-      continue;
-    }
-    const existing = await lookupHash(hash);
-    if (existing) {
-      images.push(existing);
-      counts.reusedCloudinary++;
-    } else if (config.copy && dryRun) {
-      counts.plannedUploads++;
-    } else if (config.copy) {
-      const asset = await upload(webp, hash, deadline);
-      images.push(asset.url);
-      assets.set(hash, asset.url);
-      counts[asset.reused ? 'reusedCloudinary' : 'uploadedImages']++;
+      const existing = await lookupHash(hash);
+      if (existing) {
+        images.push(existing);
+        counts.reusedCloudinary++;
+      } else if (dryRun) {
+        counts.plannedUploads++;
+      } else {
+        const asset = await upload(webp, hash, deadline);
+        images.push(asset.url);
+        assets.set(hash, asset.url);
+        counts[asset.reused ? 'reusedCloudinary' : 'uploadedImages']++;
+      }
     }
   }
   return { images, assets, counts };

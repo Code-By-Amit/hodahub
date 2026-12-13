@@ -72,7 +72,22 @@ export function imageUrl(value) {
 }
 
 export function supplierReader(requestDelay, deadline = Infinity) {
-  let lastRequest = 0;
+  let lastRequest = -Infinity;
+  let requestTurn = Promise.resolve();
+  let backoff;
+  function waitForRequest() {
+    const turn = requestTurn.then(async () => {
+      if (backoff) throw backoff;
+      const wait = Math.max(0, requestDelay - (performance.now() - lastRequest));
+      if (Date.now() + wait + 750 >= deadline) throw new SyncError('Worker time slice ended.', 503, 1);
+      if (wait > 0) await delay(Math.ceil(wait));
+      if (backoff) throw backoff;
+      if (deadline - Date.now() < 750) throw new SyncError('Worker time slice ended.', 503, 1);
+      lastRequest = performance.now();
+    });
+    requestTurn = turn.catch(() => {});
+    return turn;
+  }
   return async (url, kind = 'html') => {
     const media = kind === 'image' || kind === 'embed';
     const allowed = media ? imageUrl(url) : kind === 'xml' ? sitemapUrl(url) : productUrl(url);
@@ -81,9 +96,7 @@ export function supplierReader(requestDelay, deadline = Infinity) {
     const storefrontOrigin = kind === 'embed' && /^https?:\/\//.test(appUrl || '') && URL.canParse(appUrl)
       ? new URL(appUrl).origin : null;
     for (let attempt = 0; attempt < 2; attempt++) {
-      await delay(Math.max(0, requestDelay - (Date.now() - lastRequest)));
-      if (deadline - Date.now() < 750) throw new SyncError('Worker time slice ended.', 503, 1);
-      lastRequest = Date.now();
+      await waitForRequest();
       try {
         const response = await axios.get(url, {
           httpsAgent, proxy: false, maxRedirects: 0,
@@ -105,7 +118,11 @@ export function supplierReader(requestDelay, deadline = Infinity) {
         const header = error.response?.headers?.['retry-after'];
         const retrySeconds = header && (/^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000);
         if (status === 429 || retrySeconds > 0) {
-          throw new SyncError('Supplier requested a pause. The job is backed off.', 429, Math.max(60, Math.ceil(retrySeconds) || 0));
+          const retryAfter = Math.max(60, Math.ceil(retrySeconds) || 0);
+          if (!backoff || retryAfter > backoff.retryAfter) {
+            backoff = new SyncError('Supplier requested a pause. The job is backed off.', 429, retryAfter);
+          }
+          throw backoff;
         }
         const transient = !status || status >= 500;
         if (transient && !attempt && Date.now() + 1800 < deadline) {

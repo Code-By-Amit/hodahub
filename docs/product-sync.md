@@ -13,6 +13,8 @@ HodaHub runs on Next.js and Supabase PostgreSQL. Product sync uses the existing 
 
 Defaults in [.env.example](../.env.example) include 100 products per batch, a 600 ms supplier request interval, and 30-day report retention. Worker execution yields earlier when a time slice ends. Confirm the plan limit in the Supabase dashboard before changing `PRODUCT_SYNC_QUOTA_MB`.
 
+The worker checks up to two images from the current product concurrently. `PRODUCT_SYNC_IMAGE_CONCURRENCY` accepts 1–4. Concurrent downloads share the supplier request interval. A rate limit response pauses new supplier requests for the remaining slice and defers the next claim according to `Retry-After`.
+
 ## How records are mapped
 
 - The supplier's WordPress post ID is the primary identity, with a canonical URL used when the ID is missing. Unique source keys, canonical URLs, and linked local product IDs prevent repeated imports. Deleted local products retain their supplier identity so they are not re-created by a later scan.

@@ -37,6 +37,7 @@ export function syncConfig() {
     reserveBytes: reserve * MB,
     batch: setting('PRODUCT_SYNC_BATCH_SIZE', 100, 1, 200),
     delay: setting('PRODUCT_SYNC_REQUEST_DELAY_MS', 600, 300, 5000),
+    imageConcurrency: setting('PRODUCT_SYNC_IMAGE_CONCURRENCY', 2, 1, 4),
     retention: setting('PRODUCT_SYNC_RETENTION_DAYS', 30, 1, 180),
   };
 }

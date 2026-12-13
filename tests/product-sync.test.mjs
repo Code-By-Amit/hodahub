@@ -4,6 +4,8 @@ import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
+import axios from 'axios';
+import { setTimeout as delay } from 'node:timers/promises';
 import { storageResult, syncConfig, syncContinuationUrl } from '../src/lib/product-sync/config.js';
 import { resolveImages } from '../src/lib/product-sync/images.js';
 import { matchManualProduct } from '../src/lib/product-sync/matching.js';
@@ -157,6 +159,52 @@ test('worker continuation targets HodaHub HTTPS directly and rejects unsafe orig
   for (const appUrl of [undefined, 'invalid', 'http://example.test', 'https://user:password@hodahub.in']) {
     assert.equal(syncContinuationUrl(appUrl), null);
   }
+});
+
+test('parallel supplier requests share a start gap and queued requests respect a supplier pause', async (t) => {
+  const starts = [];
+  let active = 0;
+  let peak = 0;
+  const supplierGet = t.mock.method(axios, 'get', async () => {
+    starts.push(performance.now());
+    peak = Math.max(peak, ++active);
+    await delay(100);
+    active--;
+    return { headers: { 'content-type': 'image/jpeg' }, data: logo };
+  });
+  const read = supplierReader(60);
+  await Promise.all([read(gallery, 'embed'), read(gallery, 'embed'), read(gallery, 'embed')]);
+  assert.ok(peak > 1);
+  assert.ok(starts.slice(1).every((start, i) => start - starts[i] >= 59));
+
+  supplierGet.mock.mockImplementation(async () => {
+    throw Object.assign(new Error('Too many requests'), { response: { status: 429, headers: { 'retry-after': '90' } } });
+  });
+  supplierGet.mock.resetCalls();
+  const limited = supplierReader(60);
+  const results = await Promise.allSettled([limited(gallery, 'embed'), limited(gallery, 'embed')]);
+  assert.equal(supplierGet.mock.callCount(), 1);
+  assert.ok(results.every(result => result.status === 'rejected' && result.reason.retryAfter === 90));
+});
+
+test('image verification caps concurrent downloads and preserves product gallery order', async () => {
+  const urls = ['red', 'green', 'blue'].map(color => gallery.replace('fixture', color));
+  let active = 0;
+  let peak = 0;
+  const imagesByUrl = new Map(await Promise.all(urls.map(async (url, index) => [
+    url, await sharp({ create: { width: 8, height: 8, channels: 3, background: ['red', 'green', 'blue'][index] } }).jpeg().toBuffer(),
+  ])));
+  const result = await resolveImages({
+    urls, config: { direct: true, imageConcurrency: 2 }, deadline: Infinity,
+    read: async url => {
+      peak = Math.max(peak, ++active);
+      await delay(url === urls[0] ? 80 : 10);
+      active--;
+      return imagesByUrl.get(url);
+    },
+  });
+  assert.equal(peak, 2);
+  assert.deepEqual(result.images, urls);
 });
 
 test('runs dry-run, import, repeat, new stock and price refresh against isolated PostgreSQL', async () => {
