@@ -11,6 +11,7 @@ const nextConfig = {
     remotePatterns: [
       { protocol: 'https', hostname: 'timeskeepers.in', pathname: '/wp-content/uploads/**', search: '' },
       { protocol: 'https', hostname: 'cdn.cartpe.in', pathname: '/images/**', search: '' },
+      { protocol: 'https', hostname: 'assets.jdwebshop.com', pathname: '/products/images/*', search: '' },
       {
         protocol: 'https',
         hostname: 'res.cloudinary.com',

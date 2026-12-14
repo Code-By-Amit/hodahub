@@ -13,6 +13,7 @@ export const CATALOG_ARCHIVES = ['sunglasses', 'belts', 'ladies-watch', 'mens-wa
 const imagePaths = {
   'timeskeepers.in': /^\/wp-content\/uploads\/(?!wc-logs\/|woocommerce_uploads\/)/i,
   'cdn.cartpe.in': /^\/images\/(?:gallery(?:_[a-z]+)?|products)\//i,
+  'assets.jdwebshop.com': /^\/products\/images\/[a-z0-9_-]+\.(?:jpe?g|png|webp|gif|avif)$/i,
 };
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -258,8 +259,14 @@ export function parseProduct(html, requested) {
   const brand = clean(product?.brand?.name || (typeof product?.brand === 'string' ? product.brand : '') ||
     $('.product_meta a[rel=tag][href*="/product-brand/"]').first().text() ||
     specs.find(({ label }) => /^brand$/i.test(label))?.value) || null;
+  const gallery = $('.woocommerce-product-gallery__image').map((_, node) => {
+    const slide = $(node);
+    const image = slide.find('img').first();
+    return [slide.find('a[href]').first().attr('href'), image.attr('data-large_image'),
+      image.attr('data-src'), image.attr('src')].map(imageUrl).find(Boolean) || null;
+  }).get();
   const rawImages = [
-    ...$('.woocommerce-product-gallery__image a[href]').map((_, node) => $(node).attr('href')).get(),
+    ...gallery,
     ...[product?.image].flat().map((item) => item?.url || item?.contentUrl || item),
     $('meta[property="og:image"]').attr('content'),
   ].filter((value) => typeof value === 'string');

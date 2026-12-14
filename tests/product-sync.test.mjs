@@ -118,6 +118,18 @@ test('parses stable IDs, INR offers, boxes and source image URLs without guessin
   assert.equal(productUrl('https://timeskeepers.in.evil.example/product/first'), null);
 });
 
+test('extracts allowed direct assets from supplier gallery links and lazy image attributes', () => {
+  const first = 'https://assets.jdwebshop.com/products/images/1781609362_fBt4FU.webp';
+  const second = 'https://assets.jdwebshop.com/products/images/1781609366_v3x3wJ.webp';
+  const wrapped = (value) => `https://images.weserv.nl/?url=${encodeURIComponent(new URL(value).host + new URL(value).pathname)}&w=1000`;
+  const html = `<h1 class="product_title">Gallery watch</h1>
+    <figure class="woocommerce-product-gallery__image"><a href="${wrapped(first)}"><img data-src="${wrapped(first)}"></a></figure>
+    <figure class="woocommerce-product-gallery__image"><img data-large_image="${second}"></figure>
+    <figure class="woocommerce-product-gallery__image"><img data-large_image="https://assets.jdwebshop.com/other/private.webp"></figure>`;
+  assert.deepEqual(parseProduct(html, url('gallery-watch')).images, [first, second]);
+  assert.equal(imageUrl('https://assets.jdwebshop.com/products/images/file.webp?token=abc'), null);
+});
+
 test('manual duplicate matching flags weak matches and links exact source URLs', () => {
   const source = parseProduct(product('source', 1, { name: 'Shared watch name' }), url('source'));
   const candidate = { id: 'A', name: source.name, brand: source.brand, images: [gallery], specifications: [] };
