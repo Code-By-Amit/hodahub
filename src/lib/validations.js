@@ -248,6 +248,7 @@ export const createOrderSchema = z.object({
     .optional()
     .nullable(),
   tracking: z.object({
+    consent: z.literal('granted').optional(),
     fbp: z.string().max(200).optional(),
     fbc: z.string().max(300).optional(),
     sourceUrl: z.string().url().max(500).optional(),

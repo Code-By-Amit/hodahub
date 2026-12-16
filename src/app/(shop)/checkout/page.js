@@ -30,7 +30,8 @@ import {
   FiMessageSquare,
 } from 'react-icons/fi';
 import { toWhatsAppLink } from '@/lib/zod-utils';
-import { trackContact, trackInitiateCheckout, trackAddPaymentInfo, trackPurchase as trackPixelPurchase } from '@/lib/metaPixel';
+import { getTrackingData, trackContact, trackInitiateCheckout, trackAddPaymentInfo, trackPurchase as trackPixelPurchase } from '@/lib/metaPixel';
+import { getConsent } from '@/lib/consent';
 import { trackBeginCheckout, trackPurchase as trackGAPurchase, trackContact as trackGAContact } from '@/lib/ga';
 import PhoneInput from '@/components/ui/PhoneInput';
 import FieldError from '@/components/ui/FieldError';
@@ -126,13 +127,23 @@ export default function CheckoutPage() {
     }
   }, [items, total]);
 
-  const recordPurchase = (orderId, orderItems, orderTotal) => {
-    if (typeof window === 'undefined' || !orderId) return;
-    const dedupeKey = `hoda_purchase_tracked_${orderId}`;
-    if (sessionStorage.getItem(dedupeKey)) return;
-    sessionStorage.setItem(dedupeKey, '1');
-    trackPixelPurchase({ orderId, items: orderItems, total: orderTotal });
-    trackGAPurchase({ orderId, items: orderItems, value: orderTotal });
+  const recordPurchase = async (orderId, orderItems, orderTotal) => {
+    if (!orderId || getConsent() !== 'granted') return;
+    const gaKey = `hoda_ga_purchase_${orderId}`;
+    const pixelKey = `hoda_meta_purchase_${orderId}`;
+    const wasTracked = (key) => {
+      try { return sessionStorage.getItem(key) === '1'; } catch { return false; }
+    };
+    const markTracked = (key) => {
+      try { sessionStorage.setItem(key, '1'); } catch {}
+    };
+    if (!wasTracked(gaKey)) {
+      trackGAPurchase({ orderId, items: orderItems, value: orderTotal });
+      markTracked(gaKey);
+    }
+    if (!wasTracked(pixelKey) && await trackPixelPurchase({ orderId, items: orderItems, total: orderTotal })) {
+      markTracked(pixelKey);
+    }
   };
 
 
@@ -367,6 +378,7 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
       sessionStorage.setItem('hoda_checkout_attempt', JSON.stringify({ fingerprint: attemptFingerprint, key: checkoutKey }));
       payload.checkoutKey = checkoutKey;
       payload.expectedTotal = total;
+      payload.tracking = getTrackingData();
       let createData;
       try {
         createData = await paymentsApi.createOrder(payload);
@@ -384,7 +396,7 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
       if (createData.isCod && !createData.requiresAdvance) {
         checkoutCompleted.current = true;
         sessionStorage.removeItem('hoda_checkout_attempt');
-        recordPurchase(createData.orderId, items, Number(createData.totalAmount));
+        await recordPurchase(createData.orderId, items, Number(createData.totalAmount)).catch(() => {});
         dispatch(clearCart());
         toast.success('Order placed successfully via Cash on Delivery!');
         const redirectUrl = `/orders/${createData.orderId}${createData.accessCode ? `?accessCode=${createData.accessCode}` : ''}`;
@@ -407,11 +419,12 @@ Hi! I'd like to place this order via WhatsApp. Please confirm item availability 
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
               orderId: createData.orderId,
+              tracking: getTrackingData(),
             });
             const finalOrderId = verifyData?.orderId || createData.orderId;
             checkoutCompleted.current = true;
             sessionStorage.removeItem('hoda_checkout_attempt');
-            recordPurchase(finalOrderId, items, Number(createData.totalAmount));
+            await recordPurchase(finalOrderId, items, Number(createData.totalAmount)).catch(() => {});
             dispatch(clearCart());
             toast.success(createData.requiresAdvance ? 'COD advance paid! Order confirmed.' : 'Payment successful! Order placed.');
             const accessCode = verifyData?.accessCode || createData.accessCode;

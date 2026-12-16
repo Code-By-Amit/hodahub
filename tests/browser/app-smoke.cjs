@@ -27,6 +27,19 @@ const path = require('node:path');
     });
     await page.route('https://api.postalpincode.in/**', (route) => route.fulfill({ json: [{ Status: 'Success', PostOffice: [{ District: 'Delhi', State: 'Delhi' }] }] }));
     await page.route('https://checkout.razorpay.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await page.route('https://www.googletagmanager.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await page.route(/https:\/\/[^/]*(?:google-analytics|facebook)\.com\//, (route) => route.abort());
+    await page.route('https://connect.facebook.net/**', (route) => route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        window.metaTestEvents = [];
+        window.fbq.callMethod = function (...args) {
+          if (args[0] === 'consent') window.metaTestConsent = args[1];
+          if (args[0] === 'track' && window.metaTestConsent === 'grant') window.metaTestEvents.push(args);
+        };
+        for (const args of window.fbq.queue.splice(0)) window.fbq.callMethod(...args);
+      `,
+    }));
     const base = process.env.APP_TEST_URL || 'http://127.0.0.1:3001';
     await page.goto(base + '/login');
     const country = page.getByRole('combobox', { name: 'Country Dial Code' });
@@ -51,6 +64,8 @@ const path = require('node:path');
     await page.goto(base + '/cart');
     await page.getByRole('link', { name: 'Fixture Watch', exact: true }).first().waitFor();
     await page.goto(base + '/checkout');
+    await page.getByRole('button', { name: 'Accept', exact: true }).click();
+    await page.waitForFunction(() => window.metaTestConsent === 'grant');
     await page.getByRole('button', { name: 'Continue as Guest', exact: true }).click();
     await page.getByPlaceholder('Full Name *', { exact: true }).fill('Test Customer');
     await page.getByPlaceholder('Email Address (for order tracking) *', { exact: true }).fill('test@example.com');
@@ -62,12 +77,22 @@ const path = require('node:path');
     await page.locator('input[value="cod"]').check();
     await page.getByRole('button', { name: /Place COD Order/ }).click();
     await page.waitForURL(/\/orders\/.*accessCode=fixture-access/);
+    const purchases = await page.evaluate(() => window.metaTestEvents.filter((entry) => entry[1] === 'Purchase'));
+    assert.equal(purchases.length, 1);
+    assert.equal(purchases[0][2].value, 550);
+    assert.equal(purchases[0][2].currency, 'INR');
+    assert.equal(purchases[0][3].eventID, 'purchase_' + id);
+    await page.waitForFunction(() => window.metaTestConsent === 'revoke');
     await page.getByRole('link', { name: /Invoice/ }).click();
     await page.getByText('Official Purchase Invoice', { exact: true }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get('accessCode'), 'fixture-access');
     assert.deepEqual(errors, []);
     fs.mkdirSync('test-results', { recursive: true });
     await page.screenshot({ path: path.resolve('test-results/app-guest-invoice.png'), fullPage: true });
+    await page.goBack();
+    await page.waitForURL(/\/orders\/.*accessCode=fixture-access/);
+    await page.goBack();
+    await page.waitForFunction(() => window.metaTestConsent === 'grant');
     console.log('PASS: actual production app with mocked APIs — filter URL, persistent cart reload, guest COD checkout, guest order redirect and invoice access, no browser errors. No live API writes performed.');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

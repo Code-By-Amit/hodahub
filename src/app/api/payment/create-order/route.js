@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { db } from '@/lib/db';
@@ -12,6 +12,7 @@ import { checkRateLimit, getClientIP } from '@/lib/rateLimit';
 
 import { resolveAddonPricing } from '@/lib/addon-utils';
 import { checkPincodeServiceability } from '@/lib/delhivery';
+import { queueMetaPurchase } from '@/lib/meta-purchase-server';
 
 const razorpayKeyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
 const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET;
@@ -293,8 +294,14 @@ export async function POST(request) {
       createdNow = true;
       return created;
     });
-    if (createdNow && paymentMethod === 'cod') {
-      await Promise.allSettled([order.guestEmail ? sendOrderConfirmationEmail(order.guestEmail, order, validatedItems, shippingAddress) : Promise.resolve(), settings?.contactEmail ? sendAdminNewOrderEmail(settings.contactEmail, order, validatedItems) : Promise.resolve()]);
+    if (order.paymentMethod === 'cod') {
+      queueMetaPurchase(request, order, result.data.tracking);
+      if (createdNow) {
+        after(() => Promise.allSettled([
+          order.guestEmail ? sendOrderConfirmationEmail(order.guestEmail, order, validatedItems, shippingAddress) : Promise.resolve(),
+          settings?.contactEmail ? sendAdminNewOrderEmail(settings.contactEmail, order, validatedItems) : Promise.resolve(),
+        ]));
+      }
     }
     return NextResponse.json({ orderId: order.id, accessCode: order.accessCode, razorpayOrderId: order.razorpayOrderId, amount: Math.round(Number(order.totalAmount) * 100), totalAmount: Number(order.totalAmount), subtotal, discount, shippingCharge, isCod: paymentMethod === 'cod', requiresAdvance: false });
 

@@ -3,28 +3,27 @@
 import { Suspense, useEffect, useRef } from 'react';
 import Script from 'next/script';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { PIXEL_ID } from '@/lib/metaPixel';
+import { isMetaPixelPage, PIXEL_ID, setMetaPixelConsent, setMetaPixelReady, track } from '@/lib/metaPixel';
+import { getConsent } from '@/lib/consent';
 import useConsent from '@/hooks/useConsent';
 
-// Fires fbq('track', 'PageView') on every client-side route change.
-// The first PageView is fired from handleLoad so we skip it here.
 function RouteChangeTracker() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const first = useRef(true);
+  const lastPage = useRef(null);
 
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    window.fbq?.('track', 'PageView');
+    const page = pathname + '?' + searchParams.toString();
+    if (lastPage.current === page) return;
+    lastPage.current = page;
+    installStub(PIXEL_ID);
+    track('PageView');
   }, [pathname, searchParams]);
 
   return null;
 }
 
-// Installs the fbq stub into window and immediately queues 'init' and first 'PageView'.
+// Installs the fbq stub before the SDK is ready.
 // fbevents.js upgrades the stub's queue into the real implementation.
 function installStub(pixelId) {
   if (typeof window === 'undefined') return;
@@ -40,36 +39,27 @@ function installStub(pixelId) {
     n.version = '2.0';
     n.queue = [];
   }
-  if (pixelId && !window._fbq_initialized) {
+  setMetaPixelConsent(true);
+  if (!window._fbq_initialized) {
     window._fbq_initialized = true;
-    window.fbq('consent', 'grant');
     window.fbq('init', pixelId);
-    window.fbq('track', 'PageView');
   }
 }
 
 export default function MetaPixel() {
   const pathname = usePathname();
   const granted = useConsent() === 'granted';
-
-
-  // When consent is active: install the stub with init and PageView, then load fbevents.js.
-  // When consent is revoked: signal Meta to revoke cookies.
+  const enabled = Boolean(PIXEL_ID) && granted && isMetaPixelPage(pathname);
   useEffect(() => {
-    if (granted && PIXEL_ID && !(pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) {
-      installStub(PIXEL_ID);
-    } else {
-      window.fbq?.('consent', 'revoke');
-    }
-  }, [granted, pathname]);
+    if (!enabled) setMetaPixelConsent(false);
+  }, [enabled]);
 
-  // Called by <Script onLoad> once fbevents.js is loaded
-  function handleLoad() {
-    window.dispatchEvent(new Event('meta-pixel-ready'));
+  function handleReady() {
+    if (getConsent() === 'granted' && isMetaPixelPage(window.location.pathname)) installStub(PIXEL_ID);
+    setMetaPixelReady();
   }
 
-  // Do not render in admin or if pixel ID missing or consent denied
-  if (!PIXEL_ID || !granted || (pathname?.startsWith('/admin') || pathname?.startsWith('/orders') || pathname?.startsWith('/track-order/') || pathname?.startsWith('/reset-password') || pathname?.startsWith('/verify-otp'))) return null;
+  if (!enabled) return null;
 
   return (
     <>
@@ -77,7 +67,7 @@ export default function MetaPixel() {
         id="meta-pixel"
         src="https://connect.facebook.net/en_US/fbevents.js"
         strategy="afterInteractive"
-        onLoad={handleLoad}
+        onReady={handleReady}
         onError={() => console.warn('[MetaPixel] fbevents.js failed to load — ad blocker?')}
       />
       <noscript>

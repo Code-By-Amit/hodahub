@@ -1,13 +1,23 @@
 // Browser-side Meta Pixel helpers. Every function is safe to call anywhere:
 // it does nothing on the server, without a Pixel ID, or without cookie consent.
-import { getConsent } from '@/lib/consent';
+import { getConsent } from './consent.js';
+import { META_PIXEL_ID, purchaseEventId } from './purchase-tracking.js';
 // Returns the effective selling price of a product (discount price takes priority)
 const getEffectivePrice = (p) => Number(p.discountPrice || p.price || 0);
 
-export const PIXEL_ID = process.env.NEXT_PUBLIC_META_PIXEL_ID || '1490387086263942';
+export const PIXEL_ID = META_PIXEL_ID;
 export const CURRENCY = 'INR'; // Meta wants the amount in RUPEES (499), never paise (49900)
 
 const queue = [];
+let pixelReady = false;
+
+export function isMetaPixelPage(pathname) {
+  return Boolean(pathname) && !/^\/(?:admin|orders|track-order|reset-password|verify-otp)(?:\/|$)/.test(pathname);
+}
+
+function canTrack() {
+  return typeof window !== 'undefined' && PIXEL_ID && getConsent() === 'granted' && isMetaPixelPage(window.location.pathname);
+}
 
 function send(event, params, eventId) {
   if (eventId) window.fbq('track', event, params, { eventID: eventId });
@@ -15,16 +25,25 @@ function send(event, params, eventId) {
 }
 
 // events fired while the pixel script is still loading are replayed once it is ready
-function flush() {
-  while (queue.length) send(...queue.shift());
+export function setMetaPixelReady() {
+  pixelReady = true;
+  if (canTrack() && window.fbq) {
+    while (queue.length) send(...queue.shift());
+  } else {
+    queue.length = 0;
+  }
+  window.dispatchEvent(new Event('meta-pixel-ready'));
 }
-if (typeof window !== 'undefined') window.addEventListener('meta-pixel-ready', flush);
 
 export function track(event, params = {}, eventId) {
-  if (typeof window === 'undefined' || !PIXEL_ID) return;
-  if (getConsent() === 'denied') return;
-  if (window.fbq) send(event, params, eventId);
+  if (!canTrack()) return;
+  if (pixelReady && window.fbq) send(event, params, eventId);
   else queue.push([event, params, eventId]);
+}
+
+export function setMetaPixelConsent(enabled) {
+  if (!enabled) queue.length = 0;
+  window.fbq?.('consent', enabled ? 'grant' : 'revoke');
 }
 
 export const newEventId = () =>
@@ -99,8 +118,21 @@ export function trackAddPaymentInfo(items, total) {
 
 // Fire once, AFTER payment is confirmed (or the COD order is placed).
 // The event id must match the one the server sends, so Meta counts it once.
-export function trackPurchase({ orderId, items, total }) {
-  track(
+export async function trackPurchase({ orderId, items, total }) {
+  if (!canTrack()) return false;
+  if (!pixelReady) {
+    await new Promise((resolve) => {
+      const onReady = () => {
+        clearTimeout(timeout);
+        window.removeEventListener('meta-pixel-ready', onReady);
+        resolve();
+      };
+      const timeout = setTimeout(onReady, 1500);
+      window.addEventListener('meta-pixel-ready', onReady);
+    });
+  }
+  if (!pixelReady || !window.fbq || !canTrack()) return false;
+  send(
     'Purchase',
     {
       content_ids: items.map(idOf),
@@ -110,8 +142,9 @@ export function trackPurchase({ orderId, items, total }) {
       value: Number(total),
       currency: CURRENCY,
     },
-    `purchase_${orderId}`
+    purchaseEventId(orderId)
   );
+  return true;
 }
 
 export function trackCompleteRegistration() {
@@ -131,15 +164,19 @@ export function trackSubscribe({ pricePaise, planName }) {
 
 function getCookie(name) {
   const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-  return m ? decodeURIComponent(m[1]) : undefined;
+  try {
+    return m ? decodeURIComponent(m[1]) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function getTrackingData() {
-  if (typeof window === 'undefined' || getConsent() === 'denied') return null;
+  if (!canTrack()) return null;
   return {
+    consent: 'granted',
     fbp: getCookie('_fbp'),
     fbc: getCookie('_fbc'),
-    sourceUrl: window.location.href,
   };
 }
 
