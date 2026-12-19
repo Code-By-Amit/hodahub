@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { categories, categoryRelations, products } from '@/lib/db/schema';
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { eq, or, desc, inArray } from 'drizzle-orm';
 import { getPrimaryBreadcrumbs } from '@/lib/category-tree';
 
 export async function GET(request, { params }) {
@@ -42,7 +42,8 @@ export async function GET(request, { params }) {
     const breadcrumbs = getPrimaryBreadcrumbs(category.id, allCategories, allRelations);
 
     // Get products in this category
-    const categoryProducts = await db
+    const includeProducts = new URL(request.url).searchParams.get('includeProducts') !== 'false';
+    const categoryProducts = includeProducts ? await db
       .select({
         id: products.id,
         name: products.name,
@@ -65,7 +66,7 @@ export async function GET(request, { params }) {
       .from(products)
       .where(eq(products.categoryId, category.id))
       .orderBy(desc(products.createdAt))
-      .limit(50);
+      .limit(50) : [];
 
     return NextResponse.json({
       category,

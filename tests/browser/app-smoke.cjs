@@ -12,14 +12,38 @@ const path = require('node:path');
     const id = '00000000-0000-4000-8000-000000000001';
     const product = { id, name: 'Fixture Watch', slug: 'fixture-watch', price: '500.00', discountPrice: null, images: [], stock: 5, isActive: true, isOutOfStock: false, codAvailable: true, brand: 'Casio', reviewCount: 0, ratingAvg: 0 };
     const brands = [{ id: 'c', slug: 'casio', name: 'Casio' }, { id: 's', slug: 'seiko', name: 'Seiko' }];
+    const categories = [{ id, name: 'Watches', slug: 'watches' }, { id: 'bags', name: 'Bags', slug: 'bags' }];
+    const catalogRequests = [];
+    let largeCatalog = false;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await page.route('**/api/**', async (route) => {
       const url = new URL(route.request().url());
       let data = {};
       if (url.pathname === '/api/auth/me') data = { user: null };
       else if (url.pathname === '/api/settings') data = { settings: { codEnabled: true, shippingFee: '50.00', minFreeShipping: '2000.00', whatsappNumber: '', storeName: 'HodaHub' } };
-      else if (url.pathname === '/api/categories') data = { categories: [{ id, name: 'Watches', slug: 'watches' }], allCategories: [{ id, name: 'Watches', slug: 'watches' }] };
-      else if (url.pathname === '/api/brands') data = { brands };
-      else if (url.pathname === '/api/products') data = { products: [product], pagination: { page: 1, limit: 12, total: 1, totalPages: 1 } };
+      else if (url.pathname === '/api/categories') data = { categories, allCategories: categories };
+      else if (url.pathname.startsWith('/api/categories/')) data = { category: categories.find((category) => category.slug === url.pathname.split('/').at(-1)), subcategories: [], breadcrumbs: [] };
+      else if (url.pathname === '/api/brands') data = { brands: largeCatalog ? [...brands, ...['Rolex', 'Tissot', 'Fossil', 'Rado', 'Hublot', 'Omega', 'Cartier'].map((name) => ({ id: name, slug: name.toLowerCase(), name }))] : brands };
+      else if (url.pathname === '/api/products') {
+        if (largeCatalog) {
+          const batch = Number(url.searchParams.get('page'));
+          const limit = Number(url.searchParams.get('limit'));
+          const isFiltered = url.searchParams.has('brand') || url.searchParams.has('maxPrice');
+          const total = isFiltered ? 2 : 125;
+          catalogRequests.push({ batch, limit, isFiltered });
+          const offset = (batch - 1) * limit;
+          await wait(batch > 1 ? 500 : 150);
+          data = {
+            products: Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, i) => ({
+              ...product, id: 'catalog-' + (offset + i), slug: 'catalog-' + (offset + i),
+              name: 'Catalog watch ' + (offset + i + 1),
+            })),
+            pagination: { page: batch, limit, total, totalPages: Math.ceil(total / limit) },
+          };
+        } else {
+          data = { products: [product], pagination: { page: 1, limit: 30, total: 1, totalPages: 1 } };
+        }
+      }
       else if (url.pathname === '/api/products/check-availability') data = { unavailableItems: [], results: { [id]: { available: true, stock: 5 } } };
       else if (url.pathname === '/api/payment/create-order') data = { orderId: id, accessCode: 'fixture-access', isCod: true, requiresAdvance: false, totalAmount: 550 };
       else if (url.pathname === '/api/orders/' + id) data = { order: { id, guestName: 'Test Customer', guestEmail: 'test@example.com', shippingAddress: { line1: '1 Test Road', city: 'Delhi', state: 'Delhi', pincode: '110001', phone: '9876543210' }, status: 'pending', paymentStatus: 'pending', paymentMethod: 'cod', totalAmount: '550.00', shippingCharge: '50.00', returnStatus: 'none', createdAt: new Date().toISOString() }, items: [{ id, productName: product.name, quantity: 1, priceAtPurchase: '500.00', addons: [] }], history: [] };
@@ -51,6 +75,58 @@ const path = require('node:path');
     assert.equal(await page.locator('input[type="tel"]').evaluate((node) => node.getBoundingClientRect().right <= innerWidth), true, 'Phone field stays inside the mobile viewport');
     await page.keyboard.press('Escape');
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    largeCatalog = true;
+    await page.goto(base + '/products');
+    const productList = page.getByRole('region', { name: 'Products', exact: true });
+    await page.getByRole('heading', { name: 'Catalog watch 30', exact: true }).waitFor();
+    assert.equal(await productList.locator('.product-card').count(), 30);
+    assert.equal(catalogRequests[0].limit, 30);
+    fs.mkdirSync('test-results', { recursive: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(await page.getByRole('button', { name: 'Apply filters', exact: true }).evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true, 'Desktop apply action is visible without scrolling');
+    await page.screenshot({ path: path.resolve('test-results/catalog-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'The product listing fits the mobile viewport');
+    await productList.getByRole('button', { name: 'Load more products' }).scrollIntoViewIfNeeded();
+    await page.getByText('Loading more products…', { exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Catalog watch 60', exact: true }).waitFor();
+    assert.equal(await productList.locator('.product-card').count(), 60);
+    await productList.getByRole('button', { name: 'Load more products' }).scrollIntoViewIfNeeded();
+    await page.getByRole('heading', { name: 'Catalog watch 90', exact: true }).waitFor();
+    await productList.getByRole('button', { name: 'Load more products' }).scrollIntoViewIfNeeded();
+    await wait(700);
+    assert.equal(await productList.locator('.product-card').count(), 90, 'Automatic loading pauses to allow access to the footer');
+    await productList.getByRole('button', { name: 'Load more products' }).click();
+    await page.getByRole('heading', { name: 'Catalog watch 120', exact: true }).waitFor();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Search brands' }).fill('Casio');
+    await page.getByRole('checkbox', { name: 'Casio', exact: true }).check();
+    await page.getByRole('button', { name: 'Clear brands search' }).click();
+    await page.getByRole('button', { name: 'Under ₹2,000', exact: true }).click();
+    await page.screenshot({ path: path.resolve('test-results/catalog-mobile-filters.png') });
+    await page.getByRole('button', { name: /Apply filters/ }).click();
+    await page.waitForURL(/brand=casio/);
+    await page.getByText('Showing 2 of 2 products', { exact: true }).waitFor();
+    assert.equal(await productList.locator('.product-card').count(), 2);
+    assert.equal(catalogRequests.filter((request) => request.isFiltered).at(-1).batch, 1);
+    const appliedFilters = page.getByRole('group', { name: 'Applied filters' });
+    await appliedFilters.getByRole('button', { name: 'Remove Casio filter' }).click();
+    await page.waitForURL((url) => !url.searchParams.has('brand') && url.searchParams.has('maxPrice'));
+    await appliedFilters.getByRole('button', { name: 'Clear all' }).click();
+    await page.waitForURL((url) => !url.searchParams.has('maxPrice'));
+    await page.goto(base + '/categories/watches');
+    await page.getByRole('heading', { name: 'Catalog watch 30', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    await page.getByRole('radio', { name: 'Bags', exact: true }).check();
+    await page.getByRole('button', { name: /Apply filters/ }).click();
+    await page.waitForURL((url) => url.pathname === '/categories/bags');
+    await page.getByRole('heading', { name: 'Bags', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Catalog watch 30', exact: true }).waitFor();
+    await page.goto(base + '/search?q=watch');
+    await page.getByRole('heading', { name: 'Catalog watch 30', exact: true }).waitFor();
+    assert.equal(await productList.locator('.product-card').count(), 30, 'Search uses the same batch size');
+    largeCatalog = false;
     await page.goto(base + '/products');
     await page.getByRole('heading', { name: 'Fixture Watch', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Filters', exact: true }).click();
@@ -93,6 +169,6 @@ const path = require('node:path');
     await page.waitForURL(/\/orders\/.*accessCode=fixture-access/);
     await page.goBack();
     await page.waitForFunction(() => window.metaTestConsent === 'grant');
-    console.log('PASS: actual production app with mocked APIs — filter URL, persistent cart reload, guest COD checkout, guest order redirect and invoice access, no browser errors. No live API writes performed.');
+    console.log('PASS: actual production app with mocked APIs — 30-item batches, automatic loading, manual continuation, filter reset, persistent cart, guest COD checkout and purchase tracking. No live API writes performed.');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

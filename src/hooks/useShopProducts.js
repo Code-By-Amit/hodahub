@@ -1,70 +1,66 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { productsApi } from '@/lib/apiClient/products.api';
 
-export function useShopProducts(params = {}) {
-  const queryClient = useQueryClient();
+export const SHOP_PAGE_SIZE = 30;
 
-  const {
-    page = 1,
-    limit = 12,
-    sort = 'newest',
-    category = '',
-    brand = '',
-    minPrice = '',
-    maxPrice = '',
-    search = '',
-    minRating = '',
-    enabled = true,
-  } = params;
-
-  const normalizedParams = useMemo(() => ({
-    page,
-    limit,
-    sort,
-    category,
-    brand,
-    minPrice,
-    maxPrice,
-    search,
-    minRating,
-  }), [page, limit, sort, category, brand, minPrice, maxPrice, search, minRating]);
-
-  const fetchProducts = (p) => productsApi.getAll(p);
-
-  const queryKey = ['products', normalizedParams];
-
-  const query = useQuery({
+export function useShopProducts({
+  page = 1,
+  limit = SHOP_PAGE_SIZE,
+  sort = 'newest',
+  category = '',
+  brand = '',
+  minPrice = '',
+  maxPrice = '',
+  search = '',
+  minRating = '',
+  enabled = true,
+} = {}) {
+  const firstPage = Number.isSafeInteger(page) && page > 0 ? page : 1;
+  const filters = { limit, sort, category, brand, minPrice, maxPrice, search, minRating };
+  const query = useInfiniteQuery({
     enabled,
-    queryKey,
-    queryFn: () => fetchProducts(normalizedParams),
-    staleTime: 2 * 60 * 1000, // 2 minutes
+    queryKey: ['products', 'infinite', filters, firstPage],
+    initialPageParam: firstPage,
+    queryFn: ({ pageParam, signal }) => productsApi.getAll({ ...filters, page: pageParam }, { signal }),
+    getNextPageParam: (lastPage) => {
+      const pagination = lastPage?.pagination;
+      if (!lastPage?.products?.length || !pagination || pagination.page >= pagination.totalPages) return undefined;
+      return pagination.page + 1;
+    },
+    staleTime: 2 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
-    placeholderData: (previousData) => previousData, // Seamless pagination without layout flash
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
+    retry: (failures, error) => failures < 1 && (!error?.status || error.status >= 500),
   });
 
-  // Prefetch next page
-  useEffect(() => {
-    const pagination = query.data?.pagination;
-    if (enabled && pagination && pagination.page < pagination.totalPages) {
-      const nextPage = pagination.page + 1;
-      queryClient.prefetchQuery({
-        queryKey: ['products', { ...normalizedParams, page: nextPage }],
-        queryFn: () => fetchProducts({ ...normalizedParams, page: nextPage }),
-        staleTime: 2 * 60 * 1000,
-      });
+  const products = useMemo(() => {
+    const unique = new Map();
+    for (const result of query.data?.pages || []) {
+      for (const product of result.products || []) {
+        if (!unique.has(product.id)) unique.set(product.id, product);
+      }
     }
-  }, [query.data, normalizedParams, queryClient, enabled]);
+    return [...unique.values()];
+  }, [query.data]);
 
   return {
-    products: query.data?.products || [],
-    pagination: query.data?.pagination || { page: 1, totalPages: 1, total: 0 },
+    products,
+    pagination: query.data?.pages.at(-1)?.pagination || { page: firstPage, limit, totalPages: 1, total: 0 },
+    firstPage,
+    pageCount: query.data?.pages.length || 0,
+    listingKey: JSON.stringify([filters, firstPage]),
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     isError: query.isError,
     error: query.error,
+    hasNextPage: query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
+    fetchNextPage: query.fetchNextPage,
     refetch: query.refetch,
   };
 }

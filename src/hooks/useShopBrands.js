@@ -3,11 +3,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { brandsApi } from '@/lib/apiClient/brands.api';
 
-export function useShopBrands() {
+export function useShopBrands(category = '') {
   const query = useQuery({
-    queryKey: ['brands'],
-    queryFn: async () => {
-      const data = await brandsApi.getAll();
+    queryKey: ['brands', category],
+    queryFn: async ({ signal }) => {
+      const data = await brandsApi.getAll(category ? { category } : undefined, { signal });
       return data.brands || [];
     },
     staleTime: 10 * 60 * 1000, // 10 minutes cache

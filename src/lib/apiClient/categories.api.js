@@ -3,7 +3,8 @@ import { api, toQueryString } from './client';
 export const categoriesApi = {
   getAll: (opts) => api.get('/api/categories', opts),
 
-  getBySlug: (slug, opts) => api.get(`/api/categories/${slug}`, opts),
+  getBySlug: (slug, { includeProducts = true, ...opts } = {}) =>
+    api.get(`/api/categories/${slug}${includeProducts ? '' : '?includeProducts=false'}`, opts),
 
   getAdmin: (params, opts) => {
     const qs = toQueryString(params);

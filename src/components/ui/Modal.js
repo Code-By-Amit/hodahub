@@ -11,6 +11,7 @@ export default function Modal({
   children,
   size = 'md',
   showClose = true,
+  contentClassName = 'px-5 py-5',
 }) {
   const overlayRef = useRef(null);
   const dialogRef = useRef(null);
@@ -96,7 +97,7 @@ export default function Modal({
         )}
 
         {/* Content */}
-        <div className={`px-5 py-5 overflow-y-auto overscroll-contain ${size === 'drawer' ? 'h-[calc(100dvh-76px)]' : 'max-h-[70dvh]'}`}>{children}</div>
+        <div className={`${contentClassName} overflow-y-auto overscroll-contain ${size === 'drawer' ? 'h-[calc(100dvh-76px)]' : 'max-h-[70dvh]'}`}>{children}</div>
       </div>
     </div>, document.body
   );

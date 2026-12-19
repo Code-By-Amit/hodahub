@@ -3,15 +3,13 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import ProductCard from '@/components/ui/ProductCard';
-import Pagination from '@/components/ui/Pagination';
+import ShopProductGrid, { ProductGridSkeleton } from '@/components/ui/ShopProductGrid';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
-import CustomSelect from '@/components/ui/CustomSelect';
-import FilterPanel from '@/components/ui/FilterPanel';
+import FilterPanel, { AppliedFilterChips, CatalogFilterToolbar } from '@/components/ui/FilterPanel';
 import Modal from '@/components/ui/Modal';
 import CategoryCard from '@/components/ui/CategoryCard';
 import EmptyState from '@/components/ui/EmptyState';
-import { SlidersHorizontal, ArrowLeft, Layers } from 'lucide-react';
+import { ArrowLeft, Layers } from 'lucide-react';
 import useShopProducts from '@/hooks/useShopProducts';
 import { brandsApi } from '@/lib/apiClient/brands.api';
 
@@ -41,8 +39,6 @@ function BrandDetailInner({
   const currentMinRating = searchParams.get('minRating') || '';
   const currentPage = parseInt(searchParams.get('page') || '1', 10);
 
-  const [minPrice, setMinPrice] = useState(currentMinPrice);
-  const [maxPrice, setMaxPrice] = useState(currentMaxPrice);
   const [showFilters, setShowFilters] = useState(false);
 
   const [hierarchy, setHierarchy] = useState({
@@ -105,21 +101,17 @@ function BrandDetailInner({
 
   // Products filtered by brand and selected category
   const shouldFetchProducts = !isBrandLandingCards && !isInvalidCategory;
-  const {
-    products,
-    pagination,
-    isLoading: productsLoading,
-  } = useShopProducts({
+  const listing = useShopProducts({
     page: currentPage,
-    limit: 12,
     sort: currentSort,
-    brand: initialBrand.name,
+    brand: initialBrand.slug,
     category: currentCategory || undefined,
     minPrice: currentMinPrice,
     maxPrice: currentMaxPrice,
     minRating: currentMinRating,
     enabled: shouldFetchProducts,
   });
+  const { pagination } = listing;
 
   function updateFilters(updates) {
     const nextParams = new URLSearchParams(searchParams.toString());
@@ -131,27 +123,31 @@ function BrandDetailInner({
       }
     });
 
-    if (!('page' in updates)) {
-      nextParams.set('page', '1');
-    } else if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    nextParams.set('page', '1');
 
     const qs = nextParams.toString();
     router.push(`/brands/${initialBrand.slug}${qs ? `?${qs}` : ''}`);
-  }
-
-  function handlePriceFilter() {
-    updateFilters({ minPrice: minPrice || null, maxPrice: maxPrice || null });
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function clearFilters() {
-    setMinPrice('');
-    setMaxPrice('');
-    router.push(`/brands/${initialBrand.slug}${currentCategory ? `?category=${currentCategory}` : ''}`);
+    updateFilters({ minPrice: '', maxPrice: '', minRating: '' });
   }
 
   const hasFilters = Boolean(currentMinPrice || currentMaxPrice || currentMinRating);
+
+  const filterProps = {
+    onApplyFilters: updateFilters,
+    onApplied: () => setShowFilters(false),
+    onClear: clearFilters,
+    hasFilters,
+    hideCategorySection: true,
+    hideBrandSection: true,
+    minPrice: currentMinPrice,
+    maxPrice: currentMaxPrice,
+    minRating: currentMinRating,
+    showRating: true,
+  };
 
   // Compute breadcrumbs
   const breadcrumbItems = hierarchy.breadcrumbs && hierarchy.breadcrumbs.length > 0
@@ -202,25 +198,8 @@ function BrandDetailInner({
 
         {/* Toolbar & Sort (when product listing is active) */}
         {!isBrandLandingCards && !isInvalidCategory && (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowFilters(true)}
-              className="lg:hidden flex items-center gap-1.5 px-2.5 py-1.5 border border-warm-200 rounded-md text-[11px] font-semibold text-warm-700 bg-white hover:bg-warm-50 transition-colors focus:ring-2 focus:ring-warm-900/30"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-warm-600" />
-              <span>Filters</span>
-              {hasFilters && <span className="w-1.5 h-1.5 bg-warm-900 rounded-full" />}
-            </button>
-
-            <div className="w-40 sm:w-44">
-              <CustomSelect
-                options={sortOptions}
-                value={currentSort}
-                onChange={(val) => updateFilters({ sort: val })}
-              />
-            </div>
-          </div>
+          <CatalogFilterToolbar sort={currentSort} sortOptions={sortOptions} onSort={(value) => updateFilters({ sort: value })}
+          onOpenFilters={() => setShowFilters(true)} hasFilters={hasFilters} />
         )}
       </div>
 
@@ -311,101 +290,36 @@ function BrandDetailInner({
             </section>
           )}
 
+          <AppliedFilterChips {...filterProps} />
+
           {/* Product Grid and Filters */}
           <div className="flex gap-5 items-start">
             {/* Desktop Filter Sidebar */}
-            <aside className="hidden lg:block w-48 shrink-0">
-              <div className="bg-white border border-warm-200 rounded-lg p-2.5 shadow-2xs sticky top-20 max-h-[calc(100vh-5.5rem)] overflow-y-auto scrollbar-thin">
-                <FilterPanel onApplyFilters={updateFilters} onApplied={() => setShowFilters(false)}
-                  categories={[]}
-                  brands={[]}
-                  hideBrandSection={true}
-                  hideCategorySection={true}
-                  currentCategory={currentCategory}
-                  currentBrand=""
-                  minPrice={currentMinPrice}
-                  maxPrice={currentMaxPrice}
-                  minRating={currentMinRating}
-                  setMinPrice={setMinPrice}
-                  setMaxPrice={setMaxPrice}
-                  onCategoryChange={() => {}}
-                  onBrandChange={() => {}}
-                  onPriceFilter={handlePriceFilter}
-                  onRatingChange={(rVal) => updateFilters({ minRating: rVal || null })}
-                  onClear={clearFilters}
-                  hasFilters={hasFilters}
-                />
+            <aside className="hidden lg:block w-56 xl:w-60 shrink-0 sticky top-20">
+              <div className="rounded-xl border border-warm-200 bg-white shadow-2xs max-h-[min(70dvh,calc(100dvh-12rem))] overflow-y-auto scrollbar-thin">
+                <FilterPanel {...filterProps} />
               </div>
             </aside>
 
             {/* Products Listing Area */}
             <div className="flex-1 min-w-0">
-              {productsLoading ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="aspect-square bg-warm-100 rounded-md animate-pulse" />
-                  ))}
-                </div>
-              ) : products.length > 0 ? (
-                <>
-                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
-                    {products.map((product) => (
-                      <ProductCard key={product.id} product={product} />
-                    ))}
-                  </div>
-
-                  {pagination.totalPages > 1 && (
-                    <div className="mt-6">
-                      <Pagination
-                        currentPage={pagination.page}
-                        totalPages={pagination.totalPages}
-                        onPageChange={(page) => updateFilters({ page: page.toString() })}
-                      />
-                    </div>
-                  )}
-                </>
-              ) : (
+              <ShopProductGrid listing={listing} emptyState={
                 <EmptyState
                   title="No items found matching criteria"
                   description="Try adjusting your sort, price or rating filters to see more products."
                   actionLabel="Clear Filters"
                   onAction={clearFilters}
                 />
-              )}
+              } />
             </div>
           </div>
         </div>
       )}
 
       {/* Mobile Drawer Filter */}
-      <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="Filters" size="drawer"><FilterPanel onApplyFilters={updateFilters} onApplied={() => setShowFilters(false)}
-                categories={[]}
-                brands={[]}
-                hideBrandSection={true}
-                hideCategorySection={true}
-                currentCategory={currentCategory}
-                currentBrand=""
-                minPrice={currentMinPrice}
-                maxPrice={currentMaxPrice}
-                minRating={currentMinRating}
-                setMinPrice={setMinPrice}
-                setMaxPrice={setMaxPrice}
-                onCategoryChange={() => {}}
-                onBrandChange={() => {}}
-                onPriceFilter={() => {
-                  handlePriceFilter();
-                  setShowFilters(false);
-                }}
-                onRatingChange={(rVal) => {
-                  updateFilters({ minRating: rVal || null });
-                  setShowFilters(false);
-                }}
-                onClear={() => {
-                  clearFilters();
-                  setShowFilters(false);
-                }}
-                hasFilters={hasFilters}
-              /></Modal>
+      <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="Filters" size="drawer" contentClassName="p-0">
+        <FilterPanel {...filterProps} inDrawer />
+      </Modal>
     </div>
   );
 }
@@ -423,11 +337,7 @@ export default function BrandDetailClient({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
           <div className="h-3 w-32 bg-warm-100 rounded-md animate-pulse" />
           <div className="h-6 w-52 bg-warm-100 rounded-lg animate-pulse" />
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="aspect-square rounded-md bg-warm-100 animate-pulse" />
-            ))}
-          </div>
+          <ProductGridSkeleton />
         </div>
       }
     >
