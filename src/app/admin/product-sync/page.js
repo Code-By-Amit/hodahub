@@ -119,6 +119,7 @@ export default function ProductSyncPage() {
   const data = dashboard.data;
   const active = data?.active;
   const canRunLocalWorker = Boolean(data?.canRunLocalWorker);
+  const externalWorker = Boolean(data?.externalWorker);
   const latest = historyPage === 1 ? data?.history?.[0] : null;
   const selectedId = reportId || latest?.id;
   const report = useQuery({
@@ -134,11 +135,11 @@ export default function ProductSyncPage() {
   });
 
   useEffect(() => {
-    if (!active || active.stopRequested || (active.localOnly && !canRunLocalWorker)) return;
+    if (externalWorker || !active || active.stopRequested || (active.localOnly && !canRunLocalWorker)) return;
     if (active.leaseUntil && new Date(active.leaseUntil).getTime() > Date.now()) return;
     if (new Date(active.runAfter).getTime() > Date.now()) return;
     api.post(endpoint, { action: 'continue' }).catch(() => {});
-  }, [active, canRunLocalWorker, dashboard.dataUpdatedAt]);
+  }, [active, canRunLocalWorker, externalWorker, dashboard.dataUpdatedAt]);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['product-sync'] });
@@ -240,7 +241,8 @@ export default function ProductSyncPage() {
             <Status status={active.status} />
           </div>
           <p className="mt-2 text-xs text-warm-600" role="status">{phaseLabels[active.phase] || 'Waiting for the next batch'}{percent !== undefined && ` · ${percent}%`}</p>
-          {active.localOnly && <p className="mt-1 text-xs text-warm-600">{canRunLocalWorker
+          {externalWorker && <p className="mt-1 text-xs text-warm-600">Background worker</p>}
+          {!externalWorker && active.localOnly && <p className="mt-1 text-xs text-warm-600">{canRunLocalWorker
             ? 'Keep this report open to continue on the local development server.'
             : <>Local worker · <code>npm run product-sync:worker</code></>}</p>}
           <progress aria-label="Product synchronization progress" className="mt-2 h-2 w-full accent-brand-600" max={100} value={percent} />
@@ -382,15 +384,15 @@ export default function ProductSyncPage() {
           </label>}
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={includeBoxes} disabled={action.isPending}
             onChange={(event) => setIncludeBoxes(event.target.checked)} /> Include supplier box options</label>
-          <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={localOnly} disabled={action.isPending}
+          {!externalWorker && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={localOnly} disabled={action.isPending}
             onChange={(event) => setLocalOnly(event.target.checked)} />
             <span>{canRunLocalWorker ? 'Run on this development server' : <>Run on the local worker <code>npm run product-sync:worker</code></>}</span>
-          </label>
+          </label>}
           <div className="flex justify-end gap-2 pt-2">
             <ActionButton size="md" disabled={action.isPending} onClick={() => setConfirm(null)}>Cancel</ActionButton>
             <ActionButton size="md" variant="primary" loading={action.isPending}
               disabled={!ready || Boolean(active) || needsImageSelection && !useSupplierImages}
-              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: false, includeBoxes, localOnly,
+              onClick={() => action.mutate({ action: 'start', confirmed: true, dryRun: false, includeBoxes, localOnly: externalWorker ? false : localOnly,
                 useSupplierImages: needsImageSelection && useSupplierImages })}>
               Start import
             </ActionButton>

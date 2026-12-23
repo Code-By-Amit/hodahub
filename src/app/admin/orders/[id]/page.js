@@ -4,7 +4,7 @@ import { CustomSelectField } from '@/components/ui/CustomSelect';
 import { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { useToast } from '@/components/ui/Toast';
 import Modal from '@/components/ui/Modal';
 import { Copy, MessageCircle, Package, Phone, Plus, RefreshCw, Truck } from 'lucide-react';

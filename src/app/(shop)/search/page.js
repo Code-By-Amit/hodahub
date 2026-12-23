@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ShopProductGrid from '@/components/ui/ShopProductGrid';
+import StoreImage from '@/components/ui/StoreImage';
 import useShopProducts from '@/hooks/useShopProducts';
 import Breadcrumbs from '@/components/ui/Breadcrumbs';
 import FilterPanel, { AppliedFilterChips, CatalogFilterToolbar } from '@/components/ui/FilterPanel';
@@ -130,9 +131,10 @@ function SearchContent() {
                 className="group flex items-center gap-3 p-2.5 bg-white border border-warm-200/90 rounded-lg hover:border-brand-500 hover:shadow-md transition-all"
               >
                 {cat.imageUrl ? (
-                  <img
+                  <StoreImage
                     src={cat.imageUrl}
                     alt={cat.name}
+                    width={36} height={36}
                     className="w-9 h-9 rounded-md object-cover border border-warm-200 shrink-0 group-hover:scale-105 transition-transform"
                   />
                 ) : (

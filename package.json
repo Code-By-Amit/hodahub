@@ -21,6 +21,7 @@
     "db:migrate-tracker-showcase": "node scripts/migrate-tracker-showcase.mjs",
     "db:migrate-product-sync": "node scripts/migrate-product-sync.mjs",
     "product-sync:worker": "node scripts/product-sync-worker.mjs",
+    "maintenance": "node scripts/run-maintenance.mjs",
     "check:production": "node scripts/check-production.mjs",
     "test:database": "node scripts/test-database-lifecycle.mjs",
     "test:browser": "node tests/browser/run.cjs"

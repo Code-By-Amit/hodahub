@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { useToast } from '@/components/ui/Toast';
 import { Layers, Plus, Edit2, Trash2, X, Check, Package } from 'lucide-react';
 import ImageUpload from '@/components/ui/ImageUpload';

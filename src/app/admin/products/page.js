@@ -4,7 +4,7 @@ import { CustomSelectField } from '@/components/ui/CustomSelect';
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import Pagination from '@/components/ui/Pagination';
 import { Package } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';

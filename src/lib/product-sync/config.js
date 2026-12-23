@@ -55,6 +55,22 @@ export function syncContinuationUrl(appUrl) {
   return origin.protocol === 'https:' ? new URL('/api/cron/product-sync', origin) : null;
 }
 
+export function workerContinuationUrl(env = process.env) {
+  if (env.PRODUCT_SYNC_CHAIN_WORKERS === 'false' || env.PRODUCT_SYNC_EXTERNAL_WORKER === 'true') return null;
+  if (env.RAILWAY_ENVIRONMENT_ID) {
+    const host = env.RAILWAY_PRIVATE_DOMAIN;
+    const port = Number(env.PORT);
+    if (host && /^[a-z0-9-]+\.railway\.internal$/i.test(host) && Number.isInteger(port) && port > 0 && port <= 65535) {
+      return new URL(`http://${host}:${port}/api/cron/product-sync`);
+    }
+    if (env.RAILWAY_PUBLIC_DOMAIN && /^[a-z0-9.-]+$/i.test(env.RAILWAY_PUBLIC_DOMAIN)) {
+      return syncContinuationUrl(`https://${env.RAILWAY_PUBLIC_DOMAIN}`);
+    }
+    return syncContinuationUrl(env.NEXT_PUBLIC_APP_URL);
+  }
+  return env.VERCEL_ENV === 'production' ? syncContinuationUrl(env.NEXT_PUBLIC_APP_URL) : null;
+}
+
 export function storageResult(bytes, config) {
   if (!Number.isSafeInteger(bytes) || bytes <= 0) {
     throw new SyncError('PostgreSQL storage could not be measured reliably.', 503);

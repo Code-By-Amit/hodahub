@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import Link from 'next/link';
 import { useDispatch, useSelector } from 'react-redux';
 import { addItem } from '@/lib/store/cartSlice';

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { db } from '@/lib/db';
 import { categories, categoryRelations } from '@/lib/db/schema';
 import { asc } from 'drizzle-orm';

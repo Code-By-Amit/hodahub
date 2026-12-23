@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ApiResponse, routeHandler } from '@/lib/route-handler';
 import { dashboard, startJob, stopJob, supplierProducts } from '@/lib/product-sync/jobs';
-import { canRunLocalWorker, queueWorker, withSyncErrors } from '@/lib/product-sync/http';
+import { canRunLocalWorker, externalWorker, queueWorker, withSyncErrors } from '@/lib/product-sync/http';
 import { measureStorage } from '@/lib/product-sync/storage';
 import { syncConfig } from '@/lib/product-sync/config';
 
@@ -28,7 +28,7 @@ export const GET = routeHandler({
   handler: withSyncErrors(async ({ query }) => {
     if (query.view === 'storage') return ApiResponse.success(await measureStorage(syncConfig()));
     if (query.view === 'products') return ApiResponse.success(await supplierProducts(query.page));
-    return ApiResponse.success({ ...await dashboard(query.page), canRunLocalWorker });
+    return ApiResponse.success({ ...await dashboard(query.page), canRunLocalWorker, externalWorker });
   }),
 });
 

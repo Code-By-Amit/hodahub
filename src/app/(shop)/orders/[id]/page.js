@@ -4,7 +4,7 @@ import ShipmentTimeline from '@/components/storefront/ShipmentTimeline';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { useSelector } from 'react-redux';
 import { selectUser } from '@/lib/store/authSlice';
 import { useToast } from '@/components/ui/Toast';

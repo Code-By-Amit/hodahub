@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { selectVisibleScreenshots } from '@/lib/happy-customers';
 import { happyCustomersApi } from '@/lib/apiClient/happyCustomers.api';

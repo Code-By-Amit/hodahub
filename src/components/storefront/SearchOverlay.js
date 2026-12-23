@@ -1,5 +1,7 @@
 'use client';
 
+import StoreImage from '@/components/ui/StoreImage';
+
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -143,7 +145,7 @@ export default function SearchOverlay({ onClose }) {
                         >
                           <div className="w-10 h-10 bg-warm-100 rounded-md overflow-hidden shrink-0">
                             {product.images?.[0] && (
-                              <img src={product.images[0]} alt="" className="w-full h-full object-cover" />
+                              <StoreImage src={product.images[0]} alt="" width={40} height={40} className="w-full h-full object-cover" />
                             )}
                           </div>
                           <div className="flex-1 min-w-0">

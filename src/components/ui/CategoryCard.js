@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { Layers } from 'lucide-react';
 
 export default function CategoryCard({

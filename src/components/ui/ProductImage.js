@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { Package } from 'lucide-react';
 import { useState } from 'react';
 

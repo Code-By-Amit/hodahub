@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { useToast } from '@/components/ui/Toast';
 import { Folder, Plus, Edit2, Trash2, X, Check, ChevronDown, RefreshCw } from 'lucide-react';
 import ImageUpload from '@/components/ui/ImageUpload';

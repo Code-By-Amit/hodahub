@@ -1,9 +1,10 @@
 import { after } from 'next/server';
 import { ApiResponse } from '@/lib/route-handler';
-import { SyncError, syncContinuationUrl } from './config.js';
+import { SyncError, workerContinuationUrl } from './config.js';
 import { runProductSync } from './runner.js';
 
 export const canRunLocalWorker = process.env.NODE_ENV === 'development';
+export const externalWorker = process.env.PRODUCT_SYNC_EXTERNAL_WORKER === 'true';
 
 export function withSyncErrors(handler) {
   return async (context) => {
@@ -17,16 +18,13 @@ export function withSyncErrors(handler) {
 }
 
 export function queueWorker() {
+  if (externalWorker) return;
   after(async () => {
     try {
       const { state } = await runProductSync({ localWorker: canRunLocalWorker });
-      if (state !== 'checkpointed' || process.env.VERCEL_ENV !== 'production' ||
-        process.env.PRODUCT_SYNC_CHAIN_WORKERS === 'false' || !process.env.CRON_SECRET) return;
-      const endpoint = syncContinuationUrl(process.env.NEXT_PUBLIC_APP_URL);
-      if (!endpoint) {
-        console.warn('Product sync continuation needs a valid HTTPS app URL.');
-        return;
-      }
+      if (state !== 'checkpointed' || !process.env.CRON_SECRET) return;
+      const endpoint = workerContinuationUrl();
+      if (!endpoint) return;
       const response = await fetch(endpoint, {
         method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(4500),
         headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },

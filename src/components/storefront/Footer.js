@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import StoreImage from '@/components/ui/StoreImage';
 import { FiInstagram, FiTwitter, FiFacebook, FiYoutube } from 'react-icons/fi';
 import { settingsApi } from '@/lib/apiClient/settings.api';
 import { CookieSettingsButton } from '@/components/analytics/CookieConsent';
@@ -38,7 +39,7 @@ export default function Footer() {
       <div className="store-container flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <Link href="/" className="inline-flex shrink-0 items-center gap-2">
-            <img src="/logof.png" alt="HodaHub" className="h-7 w-auto object-contain" />
+            <StoreImage src="/logof.png" alt="HodaHub" width={28} height={28} className="h-7 w-auto object-contain" />
             <span className="text-sm font-bold text-white">{settings.storeName || "HodaHub"}</span>
           </Link>
           <p className="text-[10px] text-warm-400">&copy; {new Date().getFullYear()} All rights reserved.</p>

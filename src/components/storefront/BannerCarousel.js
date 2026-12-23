@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/ui/StoreImage';
 import { ArrowRight } from 'lucide-react';
 import useShopBanners from '@/hooks/useShopBanners';
 

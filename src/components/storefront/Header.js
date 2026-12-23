@@ -1,5 +1,7 @@
 'use client';
 
+import StoreImage from '@/components/ui/StoreImage';
+
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useSelector, useDispatch } from 'react-redux';
@@ -111,7 +113,7 @@ export default function Header() {
           <div className="flex items-center justify-between h-12 lg:h-14">
             {/* Logo */}
             <Link href="/" className="flex items-center gap-2 shrink-0">
-              <img src="/logof.png" alt="HodaHub" className="h-8 lg:h-9 w-auto object-contain" />
+              <StoreImage src="/logof.png" alt="HodaHub" width={36} height={36} loading="eager" className="h-8 lg:h-9 w-auto object-contain" />
               <span className="text-md font-extrabold text-warm-900 tracking-tight hidden sm:inline">
                 Hoda<span className="text-brand-500">Hub</span>
               </span>
@@ -170,7 +172,7 @@ export default function Header() {
                             className="flex items-center gap-2.5 px-2 py-1 rounded-md text-[12px] font-semibold text-warm-700 hover:text-warm-900 hover:bg-warm-50 transition-colors"
                           >
                             {cat.imageUrl ? (
-                              <img src={cat.imageUrl} alt="" className="w-6 h-6 rounded-md object-cover border border-warm-200 shrink-0" />
+                              <StoreImage src={cat.imageUrl} alt="" width={24} height={24} className="w-6 h-6 rounded-md object-cover border border-warm-200 shrink-0" />
                             ) : (
                               <div className="w-6 h-6 rounded-md bg-warm-100 text-warm-500 flex items-center justify-center shrink-0">
                                 <FiPackage className="w-3.5 h-3.5" />
@@ -267,9 +269,10 @@ export default function Header() {
                   aria-label="Account"
                 >
                   {user?.avatarUrl ? (
-                    <img
+                    <StoreImage
                       src={user.avatarUrl}
                       alt={user.name || 'User avatar'}
+                      width={24} height={24}
                       className="w-6 h-6 rounded-full object-cover border border-warm-200"
                     />
                   ) : user ? (
@@ -287,7 +290,7 @@ export default function Header() {
                       <>
                         <div className="px-3 py-2 border-b border-warm-100 flex items-center gap-2.5">
                           {user.avatarUrl ? (
-                            <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover shrink-0 border border-warm-200" />
+                            <StoreImage src={user.avatarUrl} alt="" width={28} height={28} className="w-7 h-7 rounded-full object-cover shrink-0 border border-warm-200" />
                           ) : (
                             <div className="w-7 h-7 rounded-full bg-warm-900 text-white text-[12px] font-bold flex items-center justify-center shrink-0">
                               {(user.name || user.email || user.phone || 'User')[0].toUpperCase()}
