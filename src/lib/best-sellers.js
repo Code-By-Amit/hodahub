@@ -62,7 +62,6 @@ export async function getBestSellerProducts(limit = 8) {
         isBestSeller: products.isBestSeller,
         unitsSold: products.unitsSold,
         codAvailable: products.codAvailable,
-        productLink: products.productLink,
         createdAt: products.createdAt,
       })
       .from(products)

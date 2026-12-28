@@ -5,6 +5,7 @@ import { products, productAddons, addons, categories } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
 import { requireAdmin } from '@/lib/auth';
 import { resolveAddonPricing } from '@/lib/addon-utils';
+import { brandService } from '@/services/brand.service';
 
 export async function GET(request, { params }) {
   try {
@@ -174,6 +175,7 @@ export async function PUT(request, { params }) {
       }
     }
 
+    brandService.invalidateCache();
     try {
       revalidatePath('/', 'layout');
       revalidatePath('/products');
@@ -228,6 +230,7 @@ export async function DELETE(request, { params }) {
     const { id } = await params;
     await db.delete(products).where(eq(products.id, id));
 
+    brandService.invalidateCache();
     try {
       revalidatePath('/', 'layout');
       revalidatePath('/products');

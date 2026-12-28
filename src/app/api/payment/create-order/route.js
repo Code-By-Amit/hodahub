@@ -69,7 +69,12 @@ export async function POST(request) {
     if (!shippingAddress?.phone || !shippingAddress?.line1 || !shippingAddress?.city || !shippingAddress?.state || !shippingAddress?.pincode) return NextResponse.json({ error: 'A complete delivery address and phone number are required.' }, { status: 400 });
 
     // Fetch store settings for shipping & COD toggle
-    const [settings] = await db.select().from(storeSettings).limit(1);
+    const [settings] = await db.select({
+      codEnabled: storeSettings.codEnabled,
+      shippingFee: storeSettings.shippingFee,
+      minFreeShipping: storeSettings.minFreeShipping,
+      contactEmail: storeSettings.contactEmail,
+    }).from(storeSettings).limit(1);
     const codEnabled = settings ? settings.codEnabled : true;
     const defaultShippingFee = settings ? Number(settings.shippingFee) : 0;
     const minFreeShipping = settings ? Number(settings.minFreeShipping) : 50;
@@ -86,7 +91,17 @@ export async function POST(request) {
     if (paymentMethod === 'cod' && delivery.codAvailable !== true) return NextResponse.json({ error: 'Cash on Delivery is unavailable for this pincode. Choose online payment.' }, { status: 400 });
     // Re-verify product details and pricing server-side
     const productIds = items.map((i) => i.productId);
-    const dbProducts = await db.select().from(products).where(inArray(products.id, productIds));
+    const dbProducts = await db.select({
+      id: products.id,
+      name: products.name,
+      price: products.price,
+      discountPrice: products.discountPrice,
+      stock: products.stock,
+      isActive: products.isActive,
+      isOutOfStock: products.isOutOfStock,
+      codAvailable: products.codAvailable,
+      image: sql`${products.images}[1]`,
+    }).from(products).where(inArray(products.id, productIds));
 
     // Check per-product COD availability
     if (paymentMethod === 'cod') {
@@ -207,7 +222,7 @@ export async function POST(request) {
         quantity: item.quantity,
         priceAtPurchase: unitPrice.toFixed(2),
         name: product.name,
-        image: Array.isArray(product.images) && product.images.length > 0 ? product.images[0] : null,
+        image: product.image || null,
         addons: itemAddons,
       });
     }
@@ -282,12 +297,21 @@ export async function POST(request) {
         }
       }
       for (const item of [...validatedItems].sort((a, b) => a.productId.localeCompare(b.productId))) {
-        const updated = await tx.update(products).set({ stock: sql`${products.stock} - ${item.quantity}`, unitsSold: sql`${products.unitsSold} + ${item.quantity}`, isOutOfStock: sql`CASE WHEN ${products.stock} - ${item.quantity} <= 0 THEN true ELSE ${products.isOutOfStock} END` }).where(and(eq(products.id, item.productId), eq(products.isActive, true), eq(products.isOutOfStock, false), gte(products.stock, item.quantity))).returning();
+        const updated = await tx.update(products).set({
+          stock: sql`${products.stock} - ${item.quantity}`,
+          unitsSold: sql`${products.unitsSold} + ${item.quantity}`,
+          isOutOfStock: sql`CASE WHEN ${products.stock} - ${item.quantity} <= 0 THEN true ELSE ${products.isOutOfStock} END`,
+        }).where(and(
+          eq(products.id, item.productId),
+          eq(products.isActive, true),
+          eq(products.isOutOfStock, false),
+          gte(products.stock, item.quantity)
+        )).returning({ id: products.id });
         if (!updated.length) throw new Error('Insufficient stock for ' + item.name + '. Please update your cart.');
       }
       const [created] = await tx.insert(orders).values({ userId: user?.id || null, guestName: guestName || user?.name || null, guestEmail: guestEmail || user?.email || null, guestPhone: guestPhone || shippingAddress.phone, shippingAddress, status: 'pending', paymentStatus: 'pending', paymentMethod, shippingCharge: shippingCharge.toFixed(2), totalAmount: totalAmount.toFixed(2), addressId: addressId || null, couponCode: validCouponCode, discountAmount: discount.toFixed(2), codAdvanceAmount: '0.00', razorpayOrderId: gatewayOrder?.id || null, accessCode: !user ? crypto.randomBytes(24).toString('hex') : null, checkoutKey: checkoutKey || null }).returning();
       for (const item of validatedItems) {
-        const [inserted] = await tx.insert(orderItems).values({ orderId: created.id, productId: item.productId, productName: item.name, productImage: item.image, quantity: item.quantity, priceAtPurchase: item.priceAtPurchase }).returning();
+        const [inserted] = await tx.insert(orderItems).values({ orderId: created.id, productId: item.productId, productName: item.name, productImage: item.image, quantity: item.quantity, priceAtPurchase: item.priceAtPurchase }).returning({ id: orderItems.id });
         if (item.addons.length) await tx.insert(orderItemAddons).values(item.addons.map((addon) => ({ ...addon, orderItemId: inserted.id })));
       }
       await tx.insert(orderStatusHistory).values({ orderId: created.id, status: 'pending', note: paymentMethod === 'cod' ? 'COD order placed; awaiting store confirmation.' : 'Checkout initialized; stock reserved while awaiting payment.' });

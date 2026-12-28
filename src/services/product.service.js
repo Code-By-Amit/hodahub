@@ -31,16 +31,8 @@ export const productService = {
     ];
 
     if (category) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(category);
-      const categoryCondition = isUuid
-        ? or(eq(categories.slug, category), eq(categories.id, category))
-        : eq(categories.slug, category);
-
-      const [cat] = await db
-        .select({ id: categories.id })
-        .from(categories)
-        .where(categoryCondition)
-        .limit(1);
+      const { allCategories } = await categoryService.getPublicTree();
+      const cat = allCategories.find((entry) => entry.slug === category || entry.id === category);
 
       if (cat) {
         const descendantIds = await categoryService.getDescendantCategoryIds(cat.id);
@@ -54,15 +46,10 @@ export const productService = {
     if (brand) {
       const selectedBrands = brand.split(',').map((b) => b.trim()).filter(Boolean);
       if (selectedBrands.length > 0) {
-        const matchingBrandRows = await db
-          .select({ id: brands.id, name: brands.name })
-          .from(brands)
-          .where(
-            or(
-              inArray(brands.name, selectedBrands),
-              inArray(brands.slug, selectedBrands)
-            )
-          );
+        const registered = await brandService.getRegisteredBrands();
+        const matchingBrandRows = registered.filter((entry) =>
+          selectedBrands.includes(entry.name) || selectedBrands.includes(entry.slug)
+        );
         const matchingBrandIds = matchingBrandRows.map((b) => b.id);
         const { brands: catalogBrands } = await brandService.getBrands();
         const legacyAliases = catalogBrands.filter((entry) => selectedBrands.includes(entry.slug)).flatMap((entry) => entry.aliases || [entry.name]);
@@ -382,6 +369,7 @@ export const productService = {
       throw error;
     }
 
+    brandService.invalidateCache();
     try {
       revalidatePath('/', 'layout');
       revalidatePath('/products');
@@ -487,6 +475,7 @@ export const productService = {
       );
     }
 
+    brandService.invalidateCache();
     try {
       revalidatePath('/', 'layout');
       revalidatePath('/products');
@@ -507,6 +496,7 @@ export const productService = {
       throw error;
     }
 
+    brandService.invalidateCache();
     try {
       revalidatePath('/', 'layout');
       revalidatePath('/products');

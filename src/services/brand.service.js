@@ -1,68 +1,53 @@
 import { db } from '@/lib/db';
-import { products, brands, categories } from '@/lib/db/schema';
-import { eq, gt, and, or, inArray, desc } from 'drizzle-orm';
+import { brands } from '@/lib/db/schema';
+import { sql } from 'drizzle-orm';
 import { categoryService } from './category.service';
 import { AppError } from '@/lib/errors';
 import { buildBrandCatalog } from '@/lib/brand-order';
+import { cacheCatalogRead } from '@/lib/catalog-cache';
 
-// 60-second in-memory cache for derived brands
-const brandCatalogCache = new Map();
-const CACHE_TTL_MS = 60 * 1000;
+const registeredBrands = cacheCatalogRead(() => db.select({
+  id: brands.id,
+  name: brands.name,
+  slug: brands.slug,
+  logoUrl: brands.logoUrl,
+  sortOrder: brands.sortOrder,
+}).from(brands));
 
-const brandCategoriesCache = new Map();
-let brandCategoriesCacheTimestamp = 0;
-
-/**
- * Derives unique brands from active, in-stock products with deterministic slugs,
- * product counts, and tile images (brand logo or first image of the best active product).
- */
-async function deriveAllBrands(homeOnly = false) {
-  const now = Date.now();
-  const cached = brandCatalogCache.get(homeOnly);
-  if (cached && now - cached.measuredAt < CACHE_TTL_MS) return cached;
-
-  const conditions = [
-    eq(products.isActive, true),
-    eq(products.isOutOfStock, false),
-    gt(products.stock, 0),
-  ];
-  if (homeOnly) conditions.push(eq(products.showOnHome, true));
-
-  const productRows = await db
-    .select({
-      id: products.id,
-      brandText: products.brand,
-      images: products.images,
-      isBestSeller: products.isBestSeller,
-      unitsSold: products.unitsSold,
-      ratingAvg: products.ratingAvg,
-      createdAt: products.createdAt,
-      brandRelId: brands.id,
-      brandRelName: brands.name,
-      brandRelSlug: brands.slug,
-      brandLogoUrl: brands.logoUrl,
-      brandSortOrder: brands.sortOrder,
-    })
-    .from(products)
-    .leftJoin(brands, eq(products.brandId, brands.id))
-    .where(and(...conditions))
-    .orderBy(
-      desc(products.isBestSeller),
-      desc(products.unitsSold),
-      desc(products.ratingAvg),
-      desc(products.createdAt)
-    );
-
-  const registeredBrands = await db.select().from(brands);
-  const brandsList = buildBrandCatalog(productRows, registeredBrands);
+// Keep raw labels separate for legacy aliases. Rank before grouping so the best
+// available cover still wins when a brand spans several labels or categories.
+async function loadCatalog(homeOnly) {
+  const [{ rows }, registered] = await Promise.all([
+    db.execute(sql`
+      WITH ranked AS (
+        SELECT brand_id, brand, category_id, NULLIF(images[1], '') AS image,
+          row_number() OVER (
+            ORDER BY is_best_seller DESC, units_sold DESC, rating_avg DESC, created_at DESC, id DESC
+          ) AS position
+        FROM products
+        WHERE is_active AND NOT is_out_of_stock AND stock > 0
+          AND (brand_id IS NOT NULL OR NULLIF(btrim(brand), '') IS NOT NULL)
+          ${homeOnly ? sql`AND show_on_home` : sql.empty()}
+      )
+      SELECT brand_id AS "brandRelId", brand AS "brandText", category_id AS "categoryId",
+        count(*)::int AS "productCount",
+        (array_agg(image ORDER BY position) FILTER (WHERE image IS NOT NULL))[1] AS image
+      FROM ranked
+      GROUP BY brand_id, brand, category_id
+      ORDER BY min(position) FILTER (WHERE image IS NOT NULL), min(position)
+    `),
+    registeredBrands(),
+  ]);
+  const brandsList = buildBrandCatalog(rows, registered);
   const slugToBrandMap = new Map(brandsList.map((brand) => [brand.slug, brand]));
-
-  const data = { brandsList, slugToBrandMap, measuredAt: now };
-  brandCatalogCache.set(homeOnly, data);
-  return data;
+  return { rows, registered, brandsList, slugToBrandMap };
 }
 
+const fullCatalog = cacheCatalogRead(() => loadCatalog(false));
+const homeCatalog = cacheCatalogRead(() => loadCatalog(true));
+
 export const brandService = {
+  getRegisteredBrands: registeredBrands,
   /**
    * Escape regex helper
    */
@@ -74,68 +59,17 @@ export const brandService = {
    * GET paginated and filtered brands list
    */
   async getBrands({ q = '', page, limit, category, homeOnly = false } = {}) {
-    // If category filter is supplied, compute category-scoped brands
+    const catalog = await (homeOnly && !category ? homeCatalog() : fullCatalog());
+    let filtered = catalog.brandsList;
     if (category) {
-      const conditions = [
-        eq(products.isActive, true),
-        eq(products.isOutOfStock, false),
-        gt(products.stock, 0),
-      ];
-
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(category);
-      const categoryCondition = isUuid
-        ? or(eq(categories.slug, category), eq(categories.id, category))
-        : eq(categories.slug, category);
-
-      const [cat] = await db
-        .select({ id: categories.id })
-        .from(categories)
-        .where(categoryCondition)
-        .limit(1);
-
-      if (cat) {
-        const descendantIds = await categoryService.getDescendantCategoryIds(cat.id);
-        conditions.push(inArray(products.categoryId, descendantIds));
-      } else {
+      const { allCategories } = await categoryService.getPublicTree();
+      const cat = allCategories.find((entry) => entry.slug === category || entry.id === category);
+      if (!cat) {
         return { brands: [], pagination: { page: 1, limit: 0, total: 0, totalPages: 1 } };
       }
-
-      const rows = await db
-        .select({
-          brandText: products.brand,
-          brandRelId: brands.id,
-          brandSortOrder: brands.sortOrder,
-          brandRelName: brands.name,
-          brandRelSlug: brands.slug,
-          brandLogoUrl: brands.logoUrl,
-          images: products.images,
-        })
-        .from(products)
-        .leftJoin(brands, eq(products.brandId, brands.id))
-        .where(and(...conditions));
-
-      const registeredBrands = await db.select().from(brands);
-      let resultList = buildBrandCatalog(rows, registeredBrands);
-
-      if (q && q.trim()) {
-        const sanitized = q.trim().slice(0, 100);
-        const re = new RegExp(this.escapeRegex(sanitized), 'i');
-        resultList = resultList.filter((b) => re.test(b.name));
-      }
-
-      return {
-        brands: resultList,
-        pagination: {
-          page: 1,
-          limit: resultList.length,
-          total: resultList.length,
-          totalPages: 1,
-        },
-      };
+      const ids = new Set(await categoryService.getDescendantCategoryIds(cat.id));
+      filtered = buildBrandCatalog(catalog.rows.filter((row) => ids.has(row.categoryId)), catalog.registered);
     }
-
-    const { brandsList } = await deriveAllBrands(homeOnly);
-    let filtered = [...brandsList];
 
     if (q && q.trim()) {
       const sanitized = q.trim().slice(0, 100);
@@ -144,9 +78,9 @@ export const brandService = {
     }
 
     // If neither page nor limit is explicitly specified, return all items
-    if (page === undefined && limit === undefined) {
+    if (category || (page === undefined && limit === undefined)) {
       return {
-        brands: filtered,
+        brands: [...filtered],
         pagination: {
           page: 1,
           limit: filtered.length,
@@ -180,7 +114,7 @@ export const brandService = {
    */
   async getBrandBySlug(slug) {
     if (!slug) throw AppError.badRequest('Slug is required');
-    const { slugToBrandMap } = await deriveAllBrands();
+    const { slugToBrandMap } = await fullCatalog();
     const brand = slugToBrandMap.get(slug);
     if (!brand) {
       throw AppError.notFound('Brand not found');
@@ -193,40 +127,18 @@ export const brandService = {
    */
   async getBrandCategoryHierarchy({ slug, categorySlug = null }) {
     if (!slug) throw AppError.badRequest('Slug is required');
-    const brand = await this.getBrandBySlug(slug);
-
-    const now = Date.now();
-    const cleanCategorySlug = typeof categorySlug === 'string' ? categorySlug.trim().slice(0, 100) : null;
-    const cacheKey = `${brand.name}:${cleanCategorySlug || '__root__'}`;
-
-    if (now - brandCategoriesCacheTimestamp < CACHE_TTL_MS && brandCategoriesCache.has(cacheKey)) {
-      return brandCategoriesCache.get(cacheKey);
-    }
-
-    const [allRelations, tree, brandProducts] = await Promise.all([
-      categoryService.getCategoryRelations(),
+    const [catalog, tree, allRelations] = await Promise.all([
+      fullCatalog(),
       categoryService.getPublicTree(),
-      db
-        .select({
-          id: products.id,
-          categoryId: products.categoryId,
-          images: products.images,
-        })
-        .from(products)
-        .leftJoin(brands, eq(products.brandId, brands.id))
-        .where(
-          and(
-            eq(products.isActive, true),
-            eq(products.isOutOfStock, false),
-            gt(products.stock, 0),
-            or(
-              inArray(products.brand, brand.aliases || [brand.name]),
-              eq(brands.name, brand.name)
-            )
-          )
-        ),
+      categoryService.getCategoryRelations(),
     ]);
-
+    const brand = catalog.slugToBrandMap.get(slug);
+    if (!brand) throw AppError.notFound('Brand not found');
+    const cleanCategorySlug = typeof categorySlug === 'string' ? categorySlug.trim().slice(0, 100) : null;
+    const brandIds = new Set(catalog.registered.filter((entry) => entry.name === brand.name).map((entry) => entry.id));
+    const brandProducts = catalog.rows.filter((row) =>
+      brandIds.has(row.brandRelId) || brand.aliases.includes(row.brandText?.trim())
+    );
     const { allCategories, rootCategories } = tree;
 
     // Precalculate descendant set for all categories
@@ -235,8 +147,8 @@ export const brandService = {
     for (const cat of allCategories) {
       const descendantIds = new Set(await categoryService.getDescendantCategoryIds(cat.id));
       const matching = brandProducts.filter((p) => descendantIds.has(p.categoryId));
-      const count = matching.length;
-      const firstImage = matching.find((p) => Array.isArray(p.images) && p.images.length > 0)?.images[0] || null;
+      const count = matching.reduce((total, row) => total + row.productCount, 0);
+      const firstImage = matching.find((row) => row.image)?.image;
 
       categoryDataMap.set(cat.id, {
         id: cat.id,
@@ -303,31 +215,22 @@ export const brandService = {
       }
     }
 
-    const result = {
+    return {
       brand,
       categories: categoriesList,
       selectedCategory,
       breadcrumbs,
       isSingleCategory,
     };
-
-    if (now - brandCategoriesCacheTimestamp >= CACHE_TTL_MS) {
-      brandCategoriesCache.clear();
-      brandCategoriesCacheTimestamp = now;
-    }
-    brandCategoriesCache.set(cacheKey, result);
-
-    return result;
   },
 
   /**
    * Invalidate brand cache
    */
   invalidateCache() {
-    cachedBrandsData = null;
-    lastCacheTime = 0;
-    brandCategoriesCache.clear();
-    brandCategoriesCacheTimestamp = 0;
+    registeredBrands.clear();
+    fullCatalog.clear();
+    homeCatalog.clear();
   },
 };
 

@@ -14,9 +14,10 @@ export function buildBrandCatalog(rows, registered = []) {
   const byName = new Map(registered.map((brand) => [brandSlug(brand.name), brand]));
   const groups = new Map();
   for (const row of rows) {
-    const name = row.brandRelName || row.brandText?.trim();
+    const linked = byId.get(row.brandRelId);
+    const name = linked?.name || row.brandRelName || row.brandText?.trim();
     if (!name) continue;
-    const record = byId.get(row.brandRelId) || byName.get(brandSlug(name));
+    const record = linked || byName.get(brandSlug(name));
     const slug = record?.slug || row.brandRelSlug;
     const key = slug ? 'registered:' + slug : 'legacy:' + brandSlug(name);
     let item = groups.get(key);
@@ -24,10 +25,10 @@ export function buildBrandCatalog(rows, registered = []) {
       item = { name: record?.name || name, dbSlug: slug, productCount: 0, image: null, logo: record?.logoUrl || row.brandLogoUrl, sortOrder: record?.sortOrder || row.brandSortOrder || 0, aliases: new Set() };
       groups.set(key, item);
     }
-    item.productCount++;
+    item.productCount += row.productCount ?? 1;
     item.aliases.add(name);
     if (row.brandText?.trim()) item.aliases.add(row.brandText.trim());
-    if (!item.image) item.image = row.images?.[0] || null;
+    if (!item.image) item.image = row.image || row.images?.[0] || null;
   }
   const used = new Set([...registered.map((item) => item.slug), ...Array.from(groups.values()).map((item) => item.dbSlug)].filter(Boolean));
   return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name)).map((item) => {

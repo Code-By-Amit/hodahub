@@ -2,16 +2,34 @@ import { db } from '@/lib/db';
 import { categories, categoryRelations, products } from '@/lib/db/schema';
 import { and, asc, eq, ne, sql, inArray } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { checkCategoryCycle } from '@/lib/category-tree';
+import { buildCategoryTree, checkCategoryCycle } from '@/lib/category-tree';
+import { cacheCatalogRead } from '@/lib/catalog-cache';
 
-// In-memory cache for category relations hierarchy with TTL
-let relationsCache = null;
-let relationsCacheTimestamp = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const readRelations = cacheCatalogRead(() => db.select().from(categoryRelations));
+const readPublicTree = cacheCatalogRead(async () => {
+  const [allCategories, relations] = await Promise.all([
+    db
+      .select({
+        id: categories.id,
+        name: categories.name,
+        slug: categories.slug,
+        imageUrl: categories.imageUrl,
+        sortOrder: sql`COALESCE("categories"."sort_order", 0)::int`.as('sort_order'),
+        createdAt: categories.createdAt,
+      })
+      .from(categories)
+      .orderBy(
+        sql`CASE WHEN COALESCE("categories"."sort_order", 0) > 0 THEN COALESCE("categories"."sort_order", 0) ELSE 999999 END ASC`,
+        asc(categories.name)
+      ),
+    readRelations(),
+  ]);
+  return buildCategoryTree(allCategories, relations);
+});
 
 export function invalidateCategoryRelationsCache() {
-  relationsCache = null;
-  relationsCacheTimestamp = 0;
+  readRelations.clear();
+  readPublicTree.clear();
 }
 
 export const categoryService = {
@@ -19,14 +37,7 @@ export const categoryService = {
    * Fetches all category relations with in-memory caching to avoid hitting DB repeatedly
    */
   async getCategoryRelations() {
-    const now = Date.now();
-    if (relationsCache && now - relationsCacheTimestamp < CACHE_TTL_MS) {
-      return relationsCache;
-    }
-    const relations = await db.select().from(categoryRelations);
-    relationsCache = relations;
-    relationsCacheTimestamp = now;
-    return relations;
+    return readRelations();
   },
 
   /**
@@ -327,24 +338,6 @@ export const categoryService = {
    * Public: Get public categories tree and list with cached relations
    */
   async getPublicTree() {
-    const [allCategories, allRelations] = await Promise.all([
-      db
-        .select({
-          id: categories.id,
-          name: categories.name,
-          slug: categories.slug,
-          imageUrl: categories.imageUrl,
-          sortOrder: sql`COALESCE("categories"."sort_order", 0)::int`.as('sort_order'),
-          createdAt: categories.createdAt,
-        })
-        .from(categories)
-        .orderBy(
-          sql`CASE WHEN COALESCE("categories"."sort_order", 0) > 0 THEN COALESCE("categories"."sort_order", 0) ELSE 999999 END ASC`,
-          asc(categories.name)
-        ),
-      this.getCategoryRelations(),
-    ]);
-    const { buildCategoryTree } = await import('@/lib/category-tree');
-    return buildCategoryTree(allCategories, allRelations);
+    return readPublicTree();
   },
 };

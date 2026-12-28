@@ -1,6 +1,11 @@
 import { db } from '@/lib/db';
-import { products, categories } from '@/lib/db/schema';
-import { desc, eq, asc, and, gt, sql } from 'drizzle-orm';
+import { products } from '@/lib/db/schema';
+import { desc, eq, and, gt } from 'drizzle-orm';
+import { unstable_cache } from 'next/cache';
+import { categoryService } from '@/services/category.service';
+import { getBestSellerProducts } from '@/lib/best-sellers';
+import { brandService } from '@/services/brand.service';
+import { logServerError } from '@/lib/error-handler';
 import CategoryQuickNav from '@/components/storefront/CategoryQuickNav';
 import BannerCarousel from '@/components/storefront/BannerCarousel';
 import ShopByBrand from '@/components/storefront/ShopByBrand';
@@ -17,13 +22,8 @@ export const metadata = {
 
 export const revalidate = 60;
 
-
-import { getBestSellerProducts } from '@/lib/best-sellers';
-import { brandService } from '@/services/brand.service';
-import { logServerError } from '@/lib/error-handler';
-
-async function getHomepageData() {
-  try {
+const getHomepageProducts = unstable_cache(
+  async () => {
     const availableCondition = and(
       eq(products.isActive, true),
       eq(products.showOnHome, true),
@@ -31,20 +31,7 @@ async function getHomepageData() {
       gt(products.stock, 0)
     );
 
-    const [allCategories, newArrivals, bestSellers, brandRes] = await Promise.all([
-      db
-        .select({
-          id: categories.id,
-          name: categories.name,
-          slug: categories.slug,
-          imageUrl: categories.imageUrl,
-        })
-        .from(categories)
-        .orderBy(
-          sql`CASE WHEN COALESCE("categories"."sort_order", 0) > 0 THEN COALESCE("categories"."sort_order", 0) ELSE 999999 END ASC`,
-          asc(categories.name)
-        )
-        .limit(12),
+    const [newArrivals, bestSellers] = await Promise.all([
       db
         .select({
           id: products.id,
@@ -66,11 +53,23 @@ async function getHomepageData() {
         .orderBy(desc(products.createdAt), desc(products.id))
         .limit(10),
       getBestSellerProducts(10),
+    ]);
+    return { newArrivals, bestSellers };
+  },
+  ['homepage-products'],
+  { revalidate: 60 }
+);
+
+async function getHomepageData() {
+  try {
+    const [tree, { newArrivals, bestSellers }, brandRes] = await Promise.all([
+      categoryService.getPublicTree(),
+      getHomepageProducts(),
       brandService.getBrands({ homeOnly: true }).catch(() => ({ brands: [] })),
     ]);
 
     return {
-      categories: allCategories,
+      categories: tree.allCategories.slice(0, 12).map(({ id, name, slug, imageUrl }) => ({ id, name, slug, imageUrl })),
       newArrivals,
       bestSellers,
       brands: brandRes?.brands || [],

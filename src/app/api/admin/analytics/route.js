@@ -208,22 +208,20 @@ export async function GET(req) {
       .limit(5);
 
     // 9. Real Average Session Duration per distinct visitor (MAX - MIN timestamp per visitorId)
-    const sessionRes = await db
+    const sessions = db
       .select({
-        durationSec: sql`EXTRACT(EPOCH FROM (MAX(${pageViews.createdAt}) - MIN(${pageViews.createdAt})))`,
+        durationSec: sql`EXTRACT(EPOCH FROM (MAX(${pageViews.createdAt}) - MIN(${pageViews.createdAt})))`.as('duration_sec'),
       })
       .from(pageViews)
       .where(gte(pageViews.createdAt, thirtyDaysAgo))
-      .groupBy(pageViews.visitorId);
+      .groupBy(pageViews.visitorId)
+      .as('sessions');
 
-    let avgSessionDuration = '0m 0s';
-    if (sessionRes.length > 0) {
-      const totalSecs = sessionRes.reduce((acc, curr) => acc + (Number(curr.durationSec) || 0), 0);
-      const avgSecs = Math.round(totalSecs / sessionRes.length);
-      const mins = Math.floor(avgSecs / 60);
-      const secs = avgSecs % 60;
-      avgSessionDuration = `${mins}m ${secs}s`;
-    }
+    const [session] = await db
+      .select({ average: sql`COALESCE(AVG(${sessions.durationSec}), 0)` })
+      .from(sessions);
+    const avgSecs = Math.round(Number(session.average));
+    const avgSessionDuration = `${Math.floor(avgSecs / 60)}m ${avgSecs % 60}s`;
 
     // 10. Device breakdown with normalized grouping to prevent duplicate keys
     const deviceRes = await db
